@@ -1,0 +1,23 @@
+[project]
+name = "kvreuse"
+version = "0.1.0"
+description = "KV-cache reuse beyond the prefix: RoPE re-rotation vs missing cross-attention (experiment code)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "huggingface-hub<1.0",
+    "numpy<2",
+    "pandas>=2.3.3",
+    "pyarrow>=26.0.1",
+    "torch==2.2.2",
+    "transformers>=4.57,<5",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
