@@ -1,8 +1,51 @@
 # Results
 
-**Placeholder.** Nothing in this file is a finding yet: the Kaggle run (Qwen2.5-3B-Instruct,
-fp16, 2 x T4) has not been launched. CPU smoke numbers on Qwen2.5-0.5B with 3 items are
-plumbing checks, not results, and are deliberately not reported here.
+Full run: Kaggle, Qwen2.5-3B-Instruct, fp16, 2 x T4, 2026-12-01, 117.6 min, 0 answers with
+non-finite logits. Full analysis output: `results/full-2026-12-01/summary.txt` and
+`analysis.json` (pre-registered analysis in `src/kvreuse/analyze.py`, written before the run).
+
+## A — gap ladder (F1, primary subset: answer in context, no yes/no)
+
+| arm | context recomputed | HotpotQA (n=163) | 2WikiMQA (n=174) |
+|---|---|---|---|
+| full prefill | 100 % | 0.505 | 0.390 |
+| prefix (first chunk exact) | ~88 % | 0.505 | 0.386 |
+| naive (no re-rotation) | 0 | 0.316 | 0.276 |
+| rerot (RoPE re-rotated) | 0 | 0.304 | 0.290 |
+| epic2 / epic16 | 0 / 2-3 % | 0.347 / 0.346 | 0.282 / 0.278 |
+| sink / shared (APE-lite) | 0 | 0.329 / 0.339 | 0.263 / 0.276 |
+| blend5 | 5 % | 0.371 | 0.305 |
+| blend15 | 15 % | 0.407 | 0.371 |
+
+* rerot vs full: -0.201 [-0.273, -0.130] (HotpotQA), -0.100 [-0.174, -0.023] (2Wiki).
+* Fixing the position (naive -> rerot) changes nothing measurable.
+* blend15 recovers 0.51 [0.22, 0.76] of the rerot gap on HotpotQA and 0.81 [0.16, 1.70] on 2Wiki.
+
+## B1 — same document, different neighbours (HotpotQA, n=200)
+
+Gap F1(full) - F1(rerot) is ~0 with nothing dependent before the answer document
+(answer_first: -0.026) and grows when it follows its bridge (+0.046) or a related
+paragraph (+0.072 [+0.018, +0.128]). Difference-in-differences bridge vs answer_first
++0.073 [+0.017, +0.133], Wilcoxon p 0.080 (not significant after correction); unrelated
+distractors in between (d1/d3/d9) add nothing measurable. Read as a trend.
+
+## B2 — few-shot demos cached independently (TREC coarse, 3 orderings, cluster bootstrap)
+
+| arm | 16 demos | 32 demos |
+|---|---|---|
+| full | 0.800 | 0.859 |
+| rerot | 0.360 | 0.244 |
+| sink | 0.308 | 0.314 |
+| shared (instruction before each demo) | 0.751 | 0.728 |
+| parallel (APE-style shared positions) | 0.702 | 0.653 |
+| blend15 | 0.473 | 0.299 |
+
+Well-formed answers fall to 51 % / 36 % under rerot (the model loses the output format).
+
+## Caveats
+
+One 3B model, contexts <= ~6K tokens; EPIC/APE/CacheBlend are simplified re-implementations
+(see README); time is not reported as a speed-up, only the fraction of tokens recomputed.
 
 ## Validation (Qwen2.5-0.5B-Instruct, CPU, fp32) — `uv run pytest -s tests/`
 
