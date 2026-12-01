@@ -259,13 +259,18 @@ def forward_tokens(
     blend: Optional[Blend] = None,
     stats: Optional[Stats] = None,
     want_logits: bool = True,
+    all_logits: bool = False,
+    force_mask: bool = False,
 ):
     """Run the decoder for the query rows ``ids`` placed at cache ``slots``.
 
     Rows with ``slot < cache.length`` overwrite (recompute) that slot's K/V at every
     layer they reach; rows with ``slot >= cache.length`` are appended and must be
     exactly ``cache.length .. T-1``. ``slots`` must be strictly increasing.
-    Returns float32 logits of the last row (or None).
+    Returns float32 logits of the last row (or None); ``all_logits=True`` returns
+    logits of every row, shape [nq, V]. ``force_mask=True`` uses the explicit-mask
+    SDPA path even for a pure causal prefill, so ``full`` is timed on the same kernel
+    path as every other arm (``t_rel`` comparability).
     """
     m = mw.model
     slots = slots.to(mw.device).long()
@@ -284,7 +289,7 @@ def forward_tokens(
     h = m.model.embed_tokens(ids)[None]  # [1, nq, D]
     cos, sin = mw.rotary(h, (slots + pos_offset)[None])
     key_slots = torch.arange(T, device=mw.device)
-    pure_causal = bool(nq == T and cache.length == 0)
+    pure_causal = bool(nq == T and cache.length == 0) and not force_mask
     mask = None if pure_causal else (key_slots[None, :] <= slots[:, None])  # [nq, T]
     if blend is not None:
         cand = blend.candidates.to(mw.device)
@@ -305,7 +310,7 @@ def forward_tokens(
         if blend is not None and li == blend.layer:
             cslots = slots[cand]
             dev = ((v[:, :, cand].float() - Vl[:, :, cslots].float()) ** 2).sum(dim=(0, 1, 3))
-            n_keep = int(math.ceil(blend.ratio * int(cand.sum())))
+            n_keep = int(math.ceil(round(blend.ratio * int(cand.sum()), 6)))  # 0.15*100 -> 15, not 16
             top = torch.topk(dev, n_keep).indices if n_keep > 0 else dev.new_zeros(0, dtype=torch.long)
             keep_c = torch.zeros_like(dev, dtype=torch.bool)
             keep_c[top] = True
@@ -357,6 +362,8 @@ def forward_tokens(
     cache.length = max(cache.length, T)
     if not want_logits:
         return None
+    if all_logits:
+        return m.lm_head(m.model.norm(h))[0].float()
     hl = m.model.norm(h[:, -1:])
     return m.lm_head(hl)[0, -1].float()
 
@@ -388,16 +395,59 @@ def encode_chunk(mw: ModelWrap, tokens, start_pos: int = 0, prefix_cache: Option
 
 
 @torch.no_grad()
-def greedy(mw: ModelWrap, cache: KV, first_logits: torch.Tensor, max_new: int = 32):
+def greedy(mw: ModelWrap, cache: KV, first_logits: torch.Tensor, max_new: int = 32,
+           pos_offset: int = 0, stop_newline: bool = False):
+    """Greedy decode from ``first_logits``. Returns (tokens, nonfinite) where
+    ``nonfinite`` is True if the logits of ANY step (first included) had a NaN/inf
+    (argmax of NaN logits silently returns token 0, so this must be flagged).
+    ``stop_newline``: stop once a generated token contains a newline after some
+    non-whitespace text (the newline token itself is dropped). ``pos_offset`` shifts
+    RoPE positions of the decoded rows (APE-style parallel arm)."""
     out = []
+    nonfinite = not bool(torch.isfinite(first_logits).all())
     tok = int(first_logits.argmax())
+    text = ""
     while tok not in mw.eos_ids:
+        if stop_newline:
+            piece = mw.tokenizer.decode([tok])
+            if "\n" in piece and text.strip():
+                break
+            text += piece
         out.append(tok)
         if len(out) >= max_new:
             break
-        lg = forward_tokens(mw, cache, torch.tensor([cache.length]), torch.tensor([tok]))
+        lg = forward_tokens(mw, cache, torch.tensor([cache.length]), torch.tensor([tok]), pos_offset=pos_offset)
+        nonfinite = nonfinite or not bool(torch.isfinite(lg).all())
         tok = int(lg.argmax())
-    return out
+    return out, nonfinite
+
+
+def ref_compare(first_logits: torch.Tensor, ref_logp: torch.Tensor) -> dict:
+    """First-token comparison of an arm against the ``full`` reference distribution:
+    KL(full || arm), log-prob under the arm of full's top-1 token, top-1 agreement."""
+    lp = torch.log_softmax(first_logits.float().cpu(), -1)
+    rp = ref_logp.float().cpu()
+    top = int(rp.argmax())
+    kl = float((rp.exp() * (rp - lp)).sum())
+    return {"kl_full": max(kl, 0.0), "lp_full_top1": float(lp[top]), "top1_agree": int(lp.argmax()) == top}
+
+
+@torch.no_grad()
+def teacher_forced_logprob(mw: ModelWrap, cache: KV, start: int, first_logits: torch.Tensor,
+                           tokens, pos_offset: int = 0) -> float:
+    """Mean per-token log-prob of ``tokens`` (full's greedy answer) under the cache
+    state at ``start`` (question already prefilled up to ``start``). Overwrites cache
+    slots >= start."""
+    if not tokens:
+        return 0.0
+    cache.length = start
+    lps = [float(torch.log_softmax(first_logits.float(), -1)[tokens[0]])]
+    if len(tokens) > 1:
+        lg = forward_tokens(mw, cache, torch.arange(start, start + len(tokens) - 1),
+                            torch.tensor(tokens[:-1]), pos_offset=pos_offset, all_logits=True)
+        lp = torch.log_softmax(lg, -1)
+        lps += [float(lp[i, t]) for i, t in enumerate(tokens[1:])]
+    return sum(lps) / len(lps)
 
 
 def kv_cos_distance(a: KV, b: KV, start: int, end: int):

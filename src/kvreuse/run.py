@@ -110,18 +110,18 @@ def run_b1(mw, args, path, tag):
         memo = {}  # the answer doc is encoded once and reused in every condition
         conds = {}
         for cond in B1_CONDITIONS:
-            parts = b1_parts(it, cond)
-            rf = len(parts.chunks) - 1
-            enc = A.Encodings(mw, parts, reuse_from=rf, memo=memo)
-            res = A.run_prompt(mw, parts, A.ARMS_B1, reuse_from=rf, max_new=args.max_new, enc=enc)
+            parts, ai = b1_parts(it, cond)
+            enc = A.Encodings(mw, parts, reuse_from=ai, reuse_to=ai + 1, memo=memo)
+            res = A.run_prompt(mw, parts, A.ARMS_B1, max_new=args.max_new, enc=enc)
             res.pop("_offline")
             for rec in res.values():
                 rec["f1"] = best_f1(rec["pred"], it["answers"])
                 rec["em"] = best_em(rec["pred"], it["answers"])
-            conds[cond] = {"answer_doc_start": parts.starts[-1], "ctx_tokens": parts.ctx_end - len(parts.prefix),
-                           "arms": res}
+            conds[cond] = {"answer_doc_start": parts.starts[ai], "answer_doc_index": ai,
+                           "ctx_tokens": parts.ctx_end - len(parts.prefix), "arms": res}
         rec = {"key": it["id"], "exp": "B1", "id": it["id"], "question": it["question"], "answers": it["answers"],
                "answer_title": it["answer_title"], "bridge_title": it["bridge_title"],
+               "related_title": it["related_title"], "n_rejected_distractors": it["n_rejected"],
                "answer_doc_tokens": len(it["answer_doc"]), "wall_s": time.time() - t0, "conditions": conds}
         _append(path, rec)
         _free(mw)
@@ -130,6 +130,10 @@ def run_b1(mw, args, path, tag):
 
 
 def run_b2(mw, args, path, tag):
+    """One unit = (k, seed, arm) over all test questions. Decoding stops at the first
+    newline and at ``--b2-max-new`` tokens, identically for every arm. ``full``'s
+    answers are always recomputed for the config (even on resume) because every other
+    arm is compared to them item by item."""
     configs, tests = load_b2(mw.tokenizer, n_test=args.n_b2, ks=args.b2_k, seeds=args.b2_seeds)
     configs = _shard(configs, args.shard, args.nshards)
     done = _done_keys(path)
@@ -147,19 +151,33 @@ def run_b2(mw, args, path, tag):
         spans = [(s, s + len(x)) for s, x in zip(parts.starts, parts.chunks)]
         enc = A.Encodings(mw, parts)
         full_ctx = A.prepare_context(mw, parts, enc, "full")
+        refs = {}
         for arm in ["full"] + [a for a in A.ARMS_B2 if a != "full"]:
-            if arm not in arms:
+            if arm not in arms and not (arm == "full" and len(arms) > 0):
                 continue
             ctx = full_ctx if arm == "full" else A.prepare_context(mw, parts, enc, arm)
             kd, vd = kv_cos_distance(ctx.cache, full_ctx.cache, P, E)
-            recs, attn_sum, n_attn, correct, tq = [], {}, 0, 0, 0.0
+            recs, attn_sum, n_attn, tq = [], {}, 0, 0.0
+            n_strict = n_len = n_wf = n_nonfinite = 0
             for t in tests:
-                a = A.answer(mw, ctx.cache, E, t["suffix"], spans, max_new=args.max_new)
-                pred = parse_trec(a["pred"], labels)
-                ok = pred == t["label"]
-                correct += ok
+                a = A.answer(mw, ctx.cache, E, t["suffix"], spans, max_new=args.b2_max_new,
+                             pos_offset=ctx.q_pos_offset, ref=refs.get(t["i"]), stop_newline=True,
+                             keep_logits=(arm == "full"))
+                if arm == "full":
+                    refs[t["i"]] = a.pop("_ref")
+                pr = parse_trec(a["pred"], labels)
+                ok_s, ok_l = pr["strict"] == t["label"], pr["lenient"] == t["label"]
+                n_strict += ok_s
+                n_len += ok_l
+                n_wf += pr["well_formed"]
+                n_nonfinite += a["nonfinite"]
                 tq += a["t_q"]
-                recs.append({"i": t["i"], "label": t["label"], "raw": a["pred"], "pred": pred, "correct": ok})
+                recs.append({"i": t["i"], "label": t["label"], "raw": a["pred"], "pred": pr["strict"],
+                             "pred_lenient": pr["lenient"], "well_formed": pr["well_formed"],
+                             "correct": ok_s, "correct_lenient": ok_l, "n_gen": a["n_gen"],
+                             "nonfinite": a["nonfinite"], "kl_full": A._r(a["kl_full"]),
+                             "lp_full_top1": A._r(a["lp_full_top1"]), "top1_agree": a["top1_agree"],
+                             "same_text": a["same_text"], "tf_lp_full": A._r(a["tf_lp_full"])})
                 for L, d in a["attn"].items():  # running mean of the attention probe
                     s = attn_sum.setdefault(L, {kk: [0.0] * len(v) if isinstance(v, list) else 0.0 for kk, v in d.items()})
                     for kk, v in d.items():
@@ -168,20 +186,27 @@ def run_b2(mw, args, path, tag):
                         else:
                             s[kk] += v
                 n_attn += 1
-                prog.tick(extra=f"| k={k} seed={seed} {arm}")
+                if arm in arms:
+                    prog.tick(extra=f"| k={k} seed={seed} {arm}")
+            if arm not in arms:  # full recomputed only as the reference on resume
+                continue
             attn_mean = {L: {kk: ([x / n_attn for x in v] if isinstance(v, list) else v / n_attn)
                              for kk, v in d.items()} for L, d in attn_sum.items()}
+            n = len(tests)
             rec = {"key": f"k{k}_s{seed}_{arm}", "exp": "B2", "k": k, "seed": seed, "arm": arm,
-                   "accuracy": correct / len(tests), "n": len(tests), "ctx_tokens": E - P, "prefix_tokens": P,
+                   "accuracy": n_strict / n, "accuracy_lenient": n_len / n, "well_formed_rate": n_wf / n,
+                   "n_nonfinite": n_nonfinite, "n": n, "ctx_tokens": E - P, "prefix_tokens": P,
+                   "q_pos_offset": ctx.q_pos_offset,
                    "frac_recomputed": ctx.n_recomputed / (E - P), "flops_frac": ctx.flops_frac,
-                   "t_ctx": ctx.t_ctx, "t_q_mean": tq / len(tests), "kdist": A._r(kd), "vdist": A._r(vd),
+                   "t_ctx": ctx.t_ctx, "t_q_mean": tq / n, "kdist": A._r(kd), "vdist": A._r(vd),
                    "attn_mean": A._r(attn_mean), "offline_s": dict(enc.t), "items": recs}
             _append(path, rec)
-            print(f"[B2 {tag}] k={k} seed={seed} {arm}: accuracy {rec['accuracy']:.3f}", flush=True)
+            print(f"[B2 {tag}] k={k} seed={seed} {arm}: accuracy strict {rec['accuracy']:.3f} "
+                  f"lenient {rec['accuracy_lenient']:.3f} well-formed {rec['well_formed_rate']:.2f}", flush=True)
             if arm != "full":
                 del ctx
             _free(mw)
-        del full_ctx, enc
+        del full_ctx, enc, refs
         _free(mw)
 
 
@@ -197,7 +222,8 @@ def main(argv=None):
     ap.add_argument("--b2-k", default="16,32")
     ap.add_argument("--b2-seeds", default="0,1,2")
     ap.add_argument("--max-ctx", type=int, default=6000)
-    ap.add_argument("--max-new", type=int, default=32)
+    ap.add_argument("--max-new", type=int, default=32, help="A and B1")
+    ap.add_argument("--b2-max-new", type=int, default=6, help="B2 (decoding also stops at a newline)")
     ap.add_argument("--out", default="results/run")
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--nshards", type=int, default=1)

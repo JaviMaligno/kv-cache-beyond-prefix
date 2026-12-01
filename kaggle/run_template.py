@@ -92,36 +92,30 @@ def _pump(proc, g, logf):
 
 
 def summarize():
+    """Pre-registered paired analysis (kvreuse.analyze) + a non-finite count."""
     import json
-    rows, nonfinite = {}, 0
+    nonfinite = 0
     for f in sorted(glob.glob(os.path.join(out_dir(), "*.jsonl"))):
         for line in open(f):
             try:
                 r = json.loads(line)
             except Exception:
                 continue
-            arms_iter = []
             if r["exp"] == "A":
-                arms_iter = list(r["arms"].values())
+                nonfinite += sum(bool(a.get("nonfinite")) for a in r["arms"].values())
             elif r["exp"] == "B1":
-                arms_iter = [a for c in r["conditions"].values() for a in c["arms"].values()]
-            nonfinite += sum(bool(a.get("nonfinite")) for a in arms_iter)
-            if r["exp"] == "A":
-                for arm, a in r["arms"].items():
-                    rows.setdefault(("A", r["dataset"], arm), []).append((a["f1"], a["t_rel"], a["frac_recomputed"]))
-            elif r["exp"] == "B1":
-                for cond, c in r["conditions"].items():
-                    for arm, a in c["arms"].items():
-                        rows.setdefault(("B1", cond, arm), []).append((a["f1"], a["t_rel"], a["frac_recomputed"]))
+                nonfinite += sum(bool(a.get("nonfinite")) for c in r["conditions"].values() for a in c["arms"].values())
             elif r["exp"] == "B2":
-                rows.setdefault(("B2", f"k{r['k']}", r["arm"]), []).append((r["accuracy"], 0.0, r["frac_recomputed"]))
-    print("\n[main] summary (mean score, mean relative online time, mean fraction recomputed, n):", flush=True)
-    for k in sorted(rows):
-        v = rows[k]
-        m = [sum(x[i] for x in v) / len(v) for i in range(3)]
-        print(f"  {k[0]:3s} {k[1]:10s} {k[2]:9s} score={m[0]:.3f} t_rel={m[1]:.3f} recomputed={m[2]:.3f} n={len(v)}",
-              flush=True)
-    print(f"[main] arm runs with non-finite (fp16 overflow) logits: {nonfinite}", flush=True)
+                nonfinite += int(r.get("n_nonfinite", 0))
+    try:
+        from kvreuse.analyze import analyze, report
+        res = analyze([out_dir()])
+        report(res)
+        with open(os.path.join(out_dir(), "analysis.json"), "w") as f:
+            json.dump(res, f, indent=1, default=str)
+    except Exception as e:  # never lose the run over the summary
+        print(f"[main] analysis failed: {e!r}", flush=True)
+    print(f"[main] answers with non-finite logits at any step (fp16 overflow): {nonfinite}", flush=True)
 
 
 def main():

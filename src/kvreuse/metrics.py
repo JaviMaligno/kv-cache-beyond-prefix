@@ -34,8 +34,26 @@ def best_em(pred: str, answers) -> float:
     return float(max(normalize_answer(pred) == normalize_answer(a) for a in answers))
 
 
-def parse_trec(pred: str, labels) -> str:
-    """First label word that appears in the output (case-insensitive), else ''."""
-    low = pred.lower()
-    hits = [(low.find(w), w) for w in labels if low.find(w) >= 0]
-    return min(hits)[1] if hits else ""
+def _label_re(labels):
+    return re.compile(r"\b(" + "|".join(re.escape(w) for w in labels) + r")\b")
+
+
+def parse_trec(pred: str, labels) -> dict:
+    """Parse a TREC answer from the FIRST non-empty line only.
+
+    * ``strict``: after stripping an optional leading ``Type:`` and surrounding
+      punctuation, the line is exactly one label word.
+    * ``lenient``: the line names exactly one distinct label (word-boundary match:
+      'identity' is not 'entity'); a line naming two or more distinct labels is wrong.
+    * ``well_formed``: the strict form held.
+    Returns {"strict": label|'', "lenient": label|'', "well_formed": bool, "line": str}.
+    Rambling past the first line is never read (B2 decoding also stops at a newline).
+    """
+    labels = [w.lower() for w in labels]
+    lines = [l.strip() for l in pred.lower().split("\n") if l.strip()]
+    line = lines[0] if lines else ""
+    body = re.sub(r"^type\s*:\s*", "", line).strip(" \t.,;:!\"'*`()[]")
+    strict = body if body in labels else ""
+    found = set(_label_re(labels).findall(line))
+    lenient = found.pop() if len(found) == 1 else ""
+    return {"strict": strict, "lenient": lenient, "well_formed": bool(strict), "line": line}
