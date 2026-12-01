@@ -1,0 +1,226 @@
+"""Experiment runner (A, B1, B2), resumable, sharded across workers.
+
+    python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
+        --dtype float32 --n-a 3 --n-b1 3 --n-b2 3 --max-ctx 1500 --out results/smoke
+
+Each worker writes ``<out>/<exp>_shard<g>of<n>.jsonl``, one line per finished unit
+(A: one LongBench item with all arms; B1: one HotpotQA item with all conditions x
+arms; B2: one (k, seed, arm) block with all test items). On restart, finished units
+are skipped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+
+import torch
+
+from . import arms as A
+from .core import kv_cos_distance, load_model
+from .data import B1_CONDITIONS, b1_parts, load_b1, load_b2, load_longbench
+from .metrics import best_em, best_f1, parse_trec
+from .prompts import TREC_LABELS
+
+
+class Progress:
+    """One flushed line per block: done/total, speed, elapsed, ETA."""
+
+    def __init__(self, tag, total, done=0, unit="item", every_s=60.0, every_n=5):
+        self.tag, self.total, self.done0, self.unit = tag, total, done, unit
+        self.done, self.t0, self.last = done, time.time(), 0.0
+        self.every_s, self.every_n = every_s, every_n
+        print(f"[{self.tag}] start: {done}/{total} {unit}s already done", flush=True)
+
+    def tick(self, n=1, extra=""):
+        self.done += n
+        now = time.time()
+        new = self.done - self.done0
+        if new % self.every_n == 0 or now - self.last > self.every_s or self.done == self.total:
+            self.last = now
+            el = now - self.t0
+            rate = el / max(new, 1)
+            eta = rate * (self.total - self.done)
+            print(f"[{self.tag}] {self.done}/{self.total} {self.unit}s | {rate:.1f} s/{self.unit} | "
+                  f"elapsed {el / 60:.1f} min | ETA {eta / 60:.1f} min {extra}", flush=True)
+
+
+def _done_keys(path):
+    keys = set()
+    if os.path.exists(path):
+        with open(path) as f:
+            for line in f:
+                try:
+                    keys.add(json.loads(line)["key"])
+                except Exception:
+                    pass  # partial last line from a killed run
+    return keys
+
+
+def _append(path, rec):
+    with open(path, "a") as f:
+        f.write(json.dumps(rec) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _shard(seq, g, n):
+    return [x for i, x in enumerate(seq) if i % n == g]
+
+
+def _free(mw):
+    if mw.device.type == "cuda":
+        torch.cuda.empty_cache()
+
+
+# ----------------------------------------------------------------------------
+
+def run_a(mw, args, path, tag):
+    items = load_longbench(mw.tokenizer, n_per=args.n_a, max_ctx_tokens=args.max_ctx)
+    items = _shard(items, args.shard, args.nshards)
+    done = _done_keys(path)
+    todo = [p for p in items if f"{p.meta['dataset']}/{p.meta['id']}" not in done]
+    prog = Progress(f"A {tag}", len(items), len(items) - len(todo))
+    for parts in todo:
+        m = parts.meta
+        t0 = time.time()
+        res = A.run_prompt(mw, parts, A.ARMS_A, reuse_from=0, max_new=args.max_new)
+        offline = res.pop("_offline")
+        for rec in res.values():
+            rec["f1"] = best_f1(rec["pred"], m["answers"])
+            rec["em"] = best_em(rec["pred"], m["answers"])
+        rec = {"key": f"{m['dataset']}/{m['id']}", "exp": "A", **m, "prefix_tokens": len(parts.prefix),
+               "chunk_tokens": [len(c) for c in parts.chunks], "suffix_tokens": len(parts.suffix),
+               "offline_s": offline, "wall_s": time.time() - t0, "arms": res}
+        _append(path, rec)
+        _free(mw)
+        prog.tick(extra=f"| last ctx {m['ctx_tokens']} tok, full F1 {res['full']['f1']:.2f} rerot F1 {res['rerot']['f1']:.2f}")
+
+
+def run_b1(mw, args, path, tag):
+    items = load_b1(mw.tokenizer, n=args.n_b1)
+    items = _shard(items, args.shard, args.nshards)
+    done = _done_keys(path)
+    todo = [it for it in items if it["id"] not in done]
+    prog = Progress(f"B1 {tag}", len(items), len(items) - len(todo))
+    for it in todo:
+        t0 = time.time()
+        memo = {}  # the answer doc is encoded once and reused in every condition
+        conds = {}
+        for cond in B1_CONDITIONS:
+            parts = b1_parts(it, cond)
+            rf = len(parts.chunks) - 1
+            enc = A.Encodings(mw, parts, reuse_from=rf, memo=memo)
+            res = A.run_prompt(mw, parts, A.ARMS_B1, reuse_from=rf, max_new=args.max_new, enc=enc)
+            res.pop("_offline")
+            for rec in res.values():
+                rec["f1"] = best_f1(rec["pred"], it["answers"])
+                rec["em"] = best_em(rec["pred"], it["answers"])
+            conds[cond] = {"answer_doc_start": parts.starts[-1], "ctx_tokens": parts.ctx_end - len(parts.prefix),
+                           "arms": res}
+        rec = {"key": it["id"], "exp": "B1", "id": it["id"], "question": it["question"], "answers": it["answers"],
+               "answer_title": it["answer_title"], "bridge_title": it["bridge_title"],
+               "answer_doc_tokens": len(it["answer_doc"]), "wall_s": time.time() - t0, "conditions": conds}
+        _append(path, rec)
+        _free(mw)
+        prog.tick(extra=f"| bridge: full F1 {conds['bridge']['arms']['full']['f1']:.2f} "
+                        f"rerot F1 {conds['bridge']['arms']['rerot']['f1']:.2f}")
+
+
+def run_b2(mw, args, path, tag):
+    configs, tests = load_b2(mw.tokenizer, n_test=args.n_b2, ks=args.b2_k, seeds=args.b2_seeds)
+    configs = _shard(configs, args.shard, args.nshards)
+    done = _done_keys(path)
+    units = [(c, arm) for c in configs for arm in A.ARMS_B2]
+    todo_units = [(c, arm) for c, arm in units if f"k{c['k']}_s{c['seed']}_{arm}" not in done]
+    prog = Progress(f"B2 {tag}", len(units) * len(tests), (len(units) - len(todo_units)) * len(tests),
+                    unit="question", every_n=50)
+    labels = list(TREC_LABELS.values())
+    by_cfg = {}
+    for c, arm in todo_units:
+        by_cfg.setdefault((c["k"], c["seed"]), (c, []))[1].append(arm)
+    for (k, seed), (c, arms) in by_cfg.items():
+        parts = c["parts"]
+        E, P = parts.ctx_end, len(parts.prefix)
+        spans = [(s, s + len(x)) for s, x in zip(parts.starts, parts.chunks)]
+        enc = A.Encodings(mw, parts)
+        full_ctx = A.prepare_context(mw, parts, enc, "full")
+        for arm in ["full"] + [a for a in A.ARMS_B2 if a != "full"]:
+            if arm not in arms:
+                continue
+            ctx = full_ctx if arm == "full" else A.prepare_context(mw, parts, enc, arm)
+            kd, vd = kv_cos_distance(ctx.cache, full_ctx.cache, P, E)
+            recs, attn_sum, n_attn, correct, tq = [], {}, 0, 0, 0.0
+            for t in tests:
+                a = A.answer(mw, ctx.cache, E, t["suffix"], spans, max_new=args.max_new)
+                pred = parse_trec(a["pred"], labels)
+                ok = pred == t["label"]
+                correct += ok
+                tq += a["t_q"]
+                recs.append({"i": t["i"], "label": t["label"], "raw": a["pred"], "pred": pred, "correct": ok})
+                for L, d in a["attn"].items():  # running mean of the attention probe
+                    s = attn_sum.setdefault(L, {kk: [0.0] * len(v) if isinstance(v, list) else 0.0 for kk, v in d.items()})
+                    for kk, v in d.items():
+                        if isinstance(v, list):
+                            s[kk] = [x + y for x, y in zip(s[kk], v)]
+                        else:
+                            s[kk] += v
+                n_attn += 1
+                prog.tick(extra=f"| k={k} seed={seed} {arm}")
+            attn_mean = {L: {kk: ([x / n_attn for x in v] if isinstance(v, list) else v / n_attn)
+                             for kk, v in d.items()} for L, d in attn_sum.items()}
+            rec = {"key": f"k{k}_s{seed}_{arm}", "exp": "B2", "k": k, "seed": seed, "arm": arm,
+                   "accuracy": correct / len(tests), "n": len(tests), "ctx_tokens": E - P, "prefix_tokens": P,
+                   "frac_recomputed": ctx.n_recomputed / (E - P), "flops_frac": ctx.flops_frac,
+                   "t_ctx": ctx.t_ctx, "t_q_mean": tq / len(tests), "kdist": A._r(kd), "vdist": A._r(vd),
+                   "attn_mean": A._r(attn_mean), "offline_s": dict(enc.t), "items": recs}
+            _append(path, rec)
+            print(f"[B2 {tag}] k={k} seed={seed} {arm}: accuracy {rec['accuracy']:.3f}", flush=True)
+            if arm != "full":
+                del ctx
+            _free(mw)
+        del full_ctx, enc
+        _free(mw)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--exp", default="A,B1,B2")
+    ap.add_argument("--model", default="Qwen/Qwen2.5-0.5B-Instruct")
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--dtype", default=None)
+    ap.add_argument("--n-a", type=int, default=200, help="items per LongBench dataset")
+    ap.add_argument("--n-b1", type=int, default=200)
+    ap.add_argument("--n-b2", type=int, default=300)
+    ap.add_argument("--b2-k", default="16,32")
+    ap.add_argument("--b2-seeds", default="0,1,2")
+    ap.add_argument("--max-ctx", type=int, default=6000)
+    ap.add_argument("--max-new", type=int, default=32)
+    ap.add_argument("--out", default="results/run")
+    ap.add_argument("--shard", type=int, default=0)
+    ap.add_argument("--nshards", type=int, default=1)
+    args = ap.parse_args(argv)
+    args.b2_k = [int(x) for x in args.b2_k.split(",")]
+    args.b2_seeds = [int(x) for x in args.b2_seeds.split(",")]
+    dtype = args.dtype or ("float16" if args.device.startswith("cuda") else "float32")
+    os.makedirs(args.out, exist_ok=True)
+    tag = f"g{args.shard}"
+    t0 = time.time()
+    mw = load_model(args.model, device=args.device, dtype=dtype)
+    print(f"[{tag}] loaded {args.model} on {args.device} {dtype} in {time.time() - t0:.0f}s; "
+          f"layers={mw.n_layers} heads={mw.n_heads}/{mw.n_kv_heads}", flush=True)
+    with open(os.path.join(args.out, f"config_shard{args.shard}.json"), "w") as f:
+        json.dump({**vars(args), "dtype": dtype, "blend_layer": A.BLEND_LAYER,
+                   "stats_layers": A.stats_layers(mw.n_layers)}, f, indent=1)
+    for exp in args.exp.split(","):
+        path = os.path.join(args.out, f"{exp}_shard{args.shard}of{args.nshards}.jsonl")
+        te = time.time()
+        {"A": run_a, "B1": run_b1, "B2": run_b2}[exp](mw, args, path, tag)
+        print(f"[{tag}] {exp} finished in {(time.time() - te) / 60:.1f} min", flush=True)
+    print(f"[{tag}] all done in {(time.time() - t0) / 60:.1f} min", flush=True)
+
+
+if __name__ == "__main__":
+    main()

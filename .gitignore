@@ -3,5 +3,5 @@ __pycache__/
 *.pyc
 .pytest_cache/
 results/
-kaggle/kv-beyond-prefix/run.py
 *.egg-info/
+kaggle_work/

@@ -1,0 +1,223 @@
+"""Dataset loading. Reads files straight from the HF hub (no ``datasets`` scripts:
+LongBench and TREC only ship loading scripts that current ``datasets`` refuses)."""
+
+from __future__ import annotations
+
+import json
+import random
+import re
+import zipfile
+
+from .metrics import normalize_answer
+from .prompts import (QA_HEAD, QA_TAIL, TREC_DEMO, TREC_HEAD, TREC_LABELS, TREC_TAIL, Parts, enc,
+                      template_halves)
+
+LONGBENCH_REPO = "THUDM/LongBench"
+HOTPOT_REPO = "hotpotqa/hotpot_qa"
+TREC_REPO = "SetFit/TREC-QC"
+
+
+def _hub(repo, filename):
+    from huggingface_hub import hf_hub_download
+
+    return hf_hub_download(repo, filename, repo_type="dataset")
+
+
+def prefetch_all():
+    """Download every data file once (Kaggle: before spawning GPU workers)."""
+    _hub(LONGBENCH_REPO, "data.zip")
+    _hub(HOTPOT_REPO, "distractor/validation-00000-of-00001.parquet")
+    _hub(TREC_REPO, "train.jsonl")
+    _hub(TREC_REPO, "test.jsonl")
+
+
+# ----------------------------------------------------------------------------
+# Experiment A: LongBench hotpotqa / 2wikimqa
+# ----------------------------------------------------------------------------
+
+def split_passages(context: str):
+    """Split a LongBench multi-doc context into its 'Passage i:' blocks (verbatim,
+    so the concatenation equals the original context)."""
+    pieces = [p for p in re.split(r"(?=Passage \d+:\n)", context) if p]
+    if len(pieces) > 1 and not pieces[0].startswith("Passage "):
+        pieces = [pieces[0] + pieces[1]] + pieces[2:]
+    return pieces
+
+
+def waterfill(lengths, budget):
+    """Per-passage token caps so that sum(min(len, cap)) <= budget, keeping every
+    passage: short passages keep everything, the rest share what is left equally."""
+    caps = list(lengths)
+    if sum(lengths) <= budget:
+        return caps
+    order = sorted(range(len(lengths)), key=lambda i: lengths[i])
+    left, n_left = budget, len(lengths)
+    for i in order:
+        share = left // n_left
+        caps[i] = min(lengths[i], share)
+        left -= caps[i]
+        n_left -= 1
+    return caps
+
+
+def load_longbench(tok, datasets=("hotpotqa", "2wikimqa"), n_per=200, max_ctx_tokens=6000):
+    """Items for Experiment A, one chunk per LongBench passage.
+
+    Contexts over ``max_ctx_tokens`` are TRUNCATED, not filtered (both datasets have
+    exactly 200 items and most contexts are longer): every passage is kept and cut
+    to a water-filled token cap (its head is kept; truncated passages end with
+    "\n"). Recorded in meta: ctx_tokens_orig, ctx_tokens, n_passages,
+    n_passages_cut, truncated, answer_in_context (normalized answer string present
+    in the kept text).
+    """
+    z = zipfile.ZipFile(_hub(LONGBENCH_REPO, "data.zip"))
+    nl = enc(tok, "\n")
+    head, tail = template_halves(tok)
+    prefix = enc(tok, head + QA_HEAD)
+    items = []
+    for ds in datasets:
+        rows = [json.loads(l) for l in z.open(f"data/{ds}.jsonl")][:n_per]
+        for r in rows:
+            passages = split_passages(r["context"])
+            ids = [enc(tok, p) for p in passages]
+            lens = [len(x) for x in ids]
+            caps = waterfill(lens, max_ctx_tokens - len(nl) * len(ids))
+            chunks, n_cut = [], 0
+            for x, c in zip(ids, caps):
+                if c < len(x):
+                    chunks.append(x[:c] + nl)
+                    n_cut += 1
+                else:
+                    chunks.append(x)
+            kept_text = normalize_answer(tok.decode([t for c in chunks for t in c]))
+            items.append(Parts(
+                prefix=prefix,
+                chunks=chunks,
+                suffix=enc(tok, QA_TAIL.format(q=r["input"]) + tail),
+                meta={
+                    "dataset": ds, "id": r["_id"], "question": r["input"], "answers": r["answers"],
+                    "n_passages": len(passages), "n_passages_cut": n_cut, "truncated": n_cut > 0,
+                    "ctx_tokens_orig": sum(lens), "ctx_tokens": sum(len(c) for c in chunks),
+                    "answer_in_context": any(normalize_answer(a) in kept_text for a in r["answers"]),
+                },
+            ))
+    return items
+
+
+# ----------------------------------------------------------------------------
+# Experiment B1: HotpotQA distractor, answer doc with different neighbours
+# ----------------------------------------------------------------------------
+
+B1_CONDITIONS = ["alone", "d1", "d3", "d9", "bridge"]
+
+
+def _para(title, sentences):
+    return f"{title}\n{''.join(sentences).strip()}\n\n"
+
+
+def load_b1(tok, n=200, seed=0):
+    """Bridge questions whose (normalized) answer string occurs in exactly one of the
+    two supporting paragraphs: that one is the answer doc, the other the bridge doc.
+    Distractors are paragraphs drawn from *other* questions (unrelated), nested so
+    d1 is a prefix of d3 which is a prefix of d9."""
+    import pandas as pd
+
+    df = pd.read_parquet(_hub(HOTPOT_REPO, "distractor/validation-00000-of-00001.parquet"))
+    rows = df.to_dict("records")
+    rng = random.Random(seed)
+    order = list(range(len(rows)))
+    rng.shuffle(order)
+
+    pool = []  # (row_idx, paragraph text) from non-supporting paragraphs
+    for i, r in enumerate(rows):
+        sup = set(r["supporting_facts"]["title"])
+        for t, s in zip(r["context"]["title"], r["context"]["sentences"]):
+            if t not in sup:
+                pool.append((i, _para(t, s)))
+
+    head, tail = template_halves(tok)
+    prefix = enc(tok, head + QA_HEAD)
+    items = []
+    for i in order:
+        r = rows[i]
+        if r["type"] != "bridge":
+            continue
+        ans = normalize_answer(r["answer"])
+        if not ans or ans in ("yes", "no"):
+            continue
+        sup_titles = list(dict.fromkeys(r["supporting_facts"]["title"]))
+        if len(sup_titles) != 2:
+            continue
+        paras = dict(zip(r["context"]["title"], r["context"]["sentences"]))
+        if not all(t in paras for t in sup_titles):
+            continue
+        texts = {t: _para(t, paras[t]) for t in sup_titles}
+        has = [t for t in sup_titles if ans in normalize_answer(texts[t])]
+        if len(has) != 1:
+            continue
+        a_t = has[0]
+        b_t = [t for t in sup_titles if t != a_t][0]
+        r2 = random.Random(f"{seed}-{r['id']}")
+        distractors = []
+        while len(distractors) < 9:
+            j, p = pool[r2.randrange(len(pool))]
+            if j != i:
+                distractors.append(p)
+        items.append({
+            "id": r["id"], "question": r["question"], "answers": [r["answer"]],
+            "answer_doc": enc(tok, texts[a_t]), "bridge_doc": enc(tok, texts[b_t]),
+            "distractors": [enc(tok, d) for d in distractors],
+            "suffix": enc(tok, QA_TAIL.format(q=r["question"]) + tail),
+            "prefix": prefix, "answer_title": a_t, "bridge_title": b_t,
+        })
+        if len(items) >= n:
+            break
+    return items
+
+
+def b1_parts(item, condition) -> Parts:
+    pre = {"alone": [], "d1": item["distractors"][:1], "d3": item["distractors"][:3],
+           "d9": item["distractors"][:9], "bridge": [item["bridge_doc"]]}[condition]
+    return Parts(prefix=item["prefix"], chunks=list(pre) + [item["answer_doc"]], suffix=item["suffix"],
+                 meta={"condition": condition})
+
+
+# ----------------------------------------------------------------------------
+# Experiment B2: TREC few-shot, one demo per chunk
+# ----------------------------------------------------------------------------
+
+def _trec(split):
+    with open(_hub(TREC_REPO, f"{split}.jsonl")) as f:
+        return [json.loads(l) for l in f]
+
+
+def load_b2(tok, n_test=300, ks=(16, 32), seeds=(0, 1, 2), demo_seed=1234, test_seed=4321):
+    """Demo set per k: class-balanced round-robin sample from train (fixed); each
+    ordering seed permutes that set. Test: ``n_test`` items from the TREC test split."""
+    train, test = _trec("train"), _trec("test")
+    labels = list(TREC_LABELS)
+    rng = random.Random(demo_seed)
+    by = {c: [r for r in train if r["label_coarse_original"] == c] for c in labels}
+    for c in labels:
+        rng.shuffle(by[c])
+    head, tail = template_halves(tok)
+    prefix = enc(tok, head + TREC_HEAD)
+    configs = []
+    for k in ks:
+        demos, ptr = [], {c: 0 for c in labels}
+        while len(demos) < k:
+            for c in labels:
+                if len(demos) < k:
+                    demos.append(by[c][ptr[c]])
+                    ptr[c] += 1
+        for s in seeds:
+            d = list(demos)
+            random.Random(s).shuffle(d)
+            chunks = [enc(tok, TREC_DEMO.format(q=x["text"].strip(), a=TREC_LABELS[x["label_coarse_original"]]))
+                      for x in d]
+            configs.append({"k": k, "seed": s, "parts": Parts(prefix=prefix, chunks=chunks, suffix=[])})
+    trng = random.Random(test_seed)
+    tests = trng.sample(test, n_test)
+    test_items = [{"i": i, "text": t["text"].strip(), "label": TREC_LABELS[t["label_coarse_original"]],
+                   "suffix": enc(tok, TREC_TAIL.format(q=t["text"].strip()) + tail)} for i, t in enumerate(tests)]
+    return configs, test_items

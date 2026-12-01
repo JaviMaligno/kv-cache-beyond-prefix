@@ -47,17 +47,22 @@ def stats_layers(n_layers: int):
 class Encodings:
     """Lazily computed, offline (cacheable) encodings for one prompt, with timing."""
 
-    def __init__(self, mw: ModelWrap, parts: Parts, reuse_from: int = 0):
+    def __init__(self, mw: ModelWrap, parts: Parts, reuse_from: int = 0, memo: dict | None = None):
         self.mw, self.p, self.rf = mw, parts, reuse_from
         self._d = {}
         self.t = {}
+        # ``memo`` shares chunk encodings across prompts (keyed by kind + token ids):
+        # a chunk cached once is reused wherever it is placed (Experiment B1).
+        self.memo = memo
 
-    def _get(self, key, fn):
-        if key not in self._d:
+    def _get(self, key, fn, memo_key=None):
+        store = self.memo if (memo_key is not None and self.memo is not None) else self._d
+        k = memo_key if store is self.memo else key
+        if k not in store:
             with Timer(self.mw) as tm:
-                self._d[key] = fn()
+                store[k] = fn()
             self.t[key[0]] = self.t.get(key[0], 0.0) + tm.dt
-        return self._d[key]
+        return store[k]
 
     def ids_upto(self, n_chunks):
         out = list(self.p.prefix)
@@ -77,10 +82,13 @@ class Encodings:
         return self._get(("prefix1",), lambda: encode_chunk(self.mw, self.ids_upto(self.rf + 1)))
 
     def indep(self, i) -> KV:
-        return self._get(("indep", i), lambda: encode_chunk(self.mw, self.p.chunks[i]))
+        return self._get(("indep", i), lambda: encode_chunk(self.mw, self.p.chunks[i]),
+                         ("indep", tuple(self.p.chunks[i])))
 
     def shared(self, i) -> KV:
-        return self._get(("shared", i), lambda: encode_chunk(self.mw, self.p.chunks[i], prefix_cache=self.sys_prefix()))
+        return self._get(("shared", i),
+                         lambda: encode_chunk(self.mw, self.p.chunks[i], prefix_cache=self.sys_prefix()),
+                         ("shared", tuple(self.p.prefix), tuple(self.p.chunks[i])))
 
 
 @dataclass
@@ -161,6 +169,7 @@ def answer(mw: ModelWrap, cache: KV, E: int, suffix, spans, max_new: int = 32):
         out = greedy(mw, cache, logits, max_new=max_new)
     text = mw.tokenizer.decode(out, skip_special_tokens=True)
     return {"pred": text, "n_gen": len(out), "t_q": tq.dt, "t_gen": tg.dt,
+            "nonfinite": not bool(torch.isfinite(logits).all()),
             "attn": {str(k): _r(v) for k, v in st.out.items()}, "first_logits": logits}
 
 
