@@ -5,33 +5,41 @@ Each line has ``exp`` (C/D/E) and ``part``:
 
 C   C1 unrelated header edit, C2 leak test, C3 instruction edit (unit = one item)
 D   A  = A's LongBench items, B2 = TREC few-shot (unit = (k, seed, arm))
-E   G  = HotpotQA distractor (dependency graph + F1), A = A's items, B2 = TREC few-shot
+E   GATE = the gate test (four + one forward passes per triple; runs FIRST, shard 0
+    only, and prints its table), G = HotpotQA distractor (dependency graph + F1),
+    A = A's items, B2 = TREC few-shot, DYN = dynamic few-shot (unit = one assembly)
 """
 
 from __future__ import annotations
 
 import time
 
+import json
+
 from . import arms as A
+from . import gate as G
 from . import methods as M
-from .core import kv_cos_distance
+from .core import encode_chunk, kv_cos_distance
 from .data import load_b2, load_longbench
-from .data_new import load_c1, load_c2, load_c3, load_graph
+from .data_new import load_c1, load_c2, load_c3, load_dyn, load_gate, load_graph
 from .metrics import best_em, best_f1, parse_trec
-from .prompts import TREC_LABELS
+from .prompts import TREC_LABELS, Parts
 from .run import Progress, _append, _done_keys, _free, _shard
 
 C_ARMS = {"C1": ["full", "stale", "stale_blend5", "rerot", "old"],
           "C2": ["full", "stale", "stale_blend5", "old"],
           "C3": ["full", "stale", "stale_blend5", "old", "default"]}
 C3_MAX_NEW = 48   # a full-sentence answer must fit, or it cannot end in punctuation
-# adjacent scheme: all / mean / top1 / top2 (raw deltas; top-k by CONTENT score), gap (control:
-# positional term only), cg_all (one positional term + every content delta); _tg: true-gap bound
-E_ARMS = ["full", "shared", "add_all", "add_mean", "add_top1", "add_top2", "add_gap", "add_cg_all",
-          "add_all_tg", "add_mean_tg", "add_top1_tg"]
-E_ADJ_CACHES = ("all", "mean", "top1", "top2", "gap", "cg_all")
-E_TG_CACHES = ("all", "mean", "top1")
-
+# E, second amendment of 2026-12-02. Adjacent scheme: all / mean / top1 (raw deltas; top-1 by
+# CONTENT score), gap (control: positional term only), odds / odds_top2 (odds-normalised sum).
+# rerot and blend15 are there for the paired rerot -> full gap and the equal-quality contrast.
+# Residual-only variants (top2, c_*, cg_all, odds_same, oracle1, true-gap) do not answer.
+E_ARMS = ["full", "rerot", "blend15", "shared", "add_all", "add_mean", "add_top1", "add_gap", "add_odds",
+          "add_odds_top2"]
+E_ARMS_B2 = ["full", "shared", "add_all", "add_mean", "add_top1", "add_odds", "add_odds_top2"]
+E_ARMS_DYN = ["full", "shared", "add_odds", "add_top1"]
+E_ADJ_CACHES = ("all", "mean", "top1", "gap", "odds", "odds_top2")
+DYN_CONDITIONS = ("random", "nearest")
 
 def d_arms(n_layers: int, qa: bool = True):
     ks = M.split_layers(n_layers)
@@ -113,7 +121,9 @@ def d_builder(mw, parts):
     return build, lambda: {"offline_s": dict(enc.t)}
 
 
-def e_builder(mw, parts, matrix=False):
+def e_builder(mw, parts, matrix=False, tg=False):
+    """``tg``: also run the true-gap scheme (residuals only: an upper bound that removes
+    the positional mismatch; one more encode per pair, so only where passages are short)."""
     enc = A.Encodings(mw, parts)
     state = {}
 
@@ -123,40 +133,160 @@ def e_builder(mw, parts, matrix=False):
         if "adj" not in state:
             state["adj"] = M.additive_kv(mw, parts, enc, true_cache=full_ctx.cache, gap="adj", matrix=matrix,
                                          variants=E_ADJ_CACHES)
-            state["tg"] = M.additive_kv(mw, parts, enc, true_cache=full_ctx.cache, gap="true",
-                                        variants=E_TG_CACHES)
-        src, v = ("tg", arm[4:-3]) if arm.endswith("_tg") else ("adj", arm[4:])
-        return A.Ctx(state[src].caches.pop(v), 0.0, 0, 0.0, [])
+            state["tg"] = (M.additive_kv(mw, parts, enc, true_cache=full_ctx.cache, gap="true", variants=())
+                           if tg else None)
+        return A.Ctx(state["adj"].caches.pop(arm[4:]), 0.0, 0, 0.0, [])
 
     def finish():
         if "adj" not in state:
             return {"offline_s": dict(enc.t)}
-        adj, tg = state["adj"], state["tg"]
+        adj, tg_ = state["adj"], state["tg"]
         m = len(parts.chunks)
         n_ctx = parts.ctx_end - len(parts.prefix)
         resid = {k: v for k, v in adj.resid.items()}
-        resid.update({f"{k}_tg": v for k, v in tg.resid.items()})
         used = sum(i * len(c) for i, c in enumerate(parts.chunks))
-        return {"offline_s": dict(enc.t), "resid": A._r(resid),
-                # scores = CONTENT delta norm (pair minus gap-only control), row i | col j
-                "scores": A._r(adj.scores), "scores_raw": A._r(adj.scores_raw), "scores_gap": A._r(adj.scores_gap),
-                "scores_tg": A._r(tg.scores), "top": adj.top, "top_tg": tg.top,
-                "pairs": {"n_adj": adj.n_pairs, "tokens_adj": adj.pair_tokens, "n_gap": adj.n_gap,
-                          "tokens_gap": adj.gap_tokens, "t_adj": adj.t_pairs,
-                          "n_tg": tg.n_pairs, "tokens_tg": tg.pair_tokens + tg.base_tokens, "t_tg": tg.t_pairs,
-                          "ctx_tokens": n_ctx, "matrix": matrix,
-                          # (1) pairs THIS order uses (j < i); x_ctx = their token-forwards in
-                          # units of one context encode. The gap-only controls double both.
-                          "n_used": m * (m - 1) // 2, "tokens_used": used, "x_ctx": used / max(1, n_ctx),
-                          # (2) a store that serves ANY order of these passages: both directions
-                          "n_order_free": m * (m - 1), "x_ctx_order_free": float(m - 1),
-                          # (3) storage of that store, in copies of the base K/V per passage: one
-                          # delta per other passage (top-k: k deltas kept, but every pair is
-                          # still encoded once to rank them)
-                          "storage_copies_all": m - 1, "storage_copies_top1": min(1, m - 1),
-                          "storage_copies_top2": min(2, m - 1)}}
+        out = {"offline_s": dict(enc.t),
+               # scores = CONTENT delta norm (pair minus gap-only control), row i | col j
+               "scores": A._r(adj.scores), "scores_raw": A._r(adj.scores_raw), "scores_gap": A._r(adj.scores_gap),
+               "top": adj.top,
+               # mass = attention mass of i's tokens on j in the pair encode (what the odds use)
+               "mass": A._r(adj.mass), "top_odds": adj.top_odds, "mass_head": A._r(adj.mass_head, 4)}
+        pairs = {"n_adj": adj.n_pairs, "tokens_adj": adj.pair_tokens, "n_gap": adj.n_gap,
+                 "tokens_gap": adj.gap_tokens, "t_adj": adj.t_pairs, "n_tg": 0, "tokens_tg": 0, "t_tg": 0.0,
+                 "ctx_tokens": n_ctx, "matrix": matrix,
+                 # (1) pairs THIS order uses (j < i); x_ctx = their token-forwards in
+                 # units of one context encode. The gap-only controls double both.
+                 "n_used": m * (m - 1) // 2, "tokens_used": used, "x_ctx": used / max(1, n_ctx),
+                 # (2) a store that serves ANY order of these passages: both directions
+                 "n_order_free": m * (m - 1), "x_ctx_order_free": float(m - 1),
+                 # (3) storage of that store, in copies of the base K/V per passage: one
+                 # delta per other passage (top-k: k deltas kept, but every pair is
+                 # still encoded once to rank them)
+                 "storage_copies_all": m - 1, "storage_copies_top1": min(1, m - 1),
+                 "storage_copies_top2": min(2, m - 1),
+                 # (4) ONLINE work of the add_* arms, which recompute no token: delta tensors
+                 # (each the size of the passage's K/V) read, re-rotated and summed per prompt
+                 "online_delta_loads_all": m * (m - 1) // 2, "online_delta_loads_top1": max(0, m - 1),
+                 "online_delta_loads_top2": max(0, 2 * m - 3)}
+        if tg_ is not None:
+            resid.update({f"{k}_tg": v for k, v in tg_.resid.items()})
+            out.update({"scores_tg": A._r(tg_.scores), "top_tg": tg_.top})
+            pairs.update({"n_tg": tg_.n_pairs, "tokens_tg": tg_.pair_tokens + tg_.base_tokens, "t_tg": tg_.t_pairs})
+        return {**out, "resid": A._r(resid), "pairs": pairs}
 
     return build, finish
+
+
+# ----------------------------------------------------------------------------
+# E: gate test and dynamic few-shot
+# ----------------------------------------------------------------------------
+
+def _rows(path, part):
+    out = []
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except Exception:
+                    continue
+                if r.get("part") == part:
+                    out.append(r)
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def run_gate(mw, args, path, tag):
+    """The gate test: tiny, so it is NOT sharded: shard 0 runs every triple before
+    anything else of E and prints the table (the other workers go straight on)."""
+    if args.shard != 0:
+        return
+    triples = load_gate(mw.tokenizer, n=args.n_e_gate)
+    done = _done_keys(path)
+    prog = Progress(f"E/GATE {tag}", len(triples), sum(t["key"] in done for t in triples), unit="triple", every_n=4)
+    sysc, up = None, G.upper_layers(mw.n_layers)
+    for idx, t in enumerate(triples):
+        if t["key"] in done:
+            continue
+        t0 = time.time()
+        if sysc is None:
+            sysc = encode_chunk(mw, t["prefix"])
+        res = G.gate_triple(mw, sysc, t["A"], t["B"], t["D"], packed=idx < args.n_e_gate_packed)
+        _append(path, {"key": t["key"], "exp": "E", "part": "GATE", "kind": t["kind"], "id": t["id"],
+                       "index": idx, "bridge_slot": t["bridge_slot"], "titles": t["titles"],
+                       "question": t["question"], "answer": t["answer"], "prefix_tokens": len(t["prefix"]),
+                       "n_tokens": {x: len(t[x]) for x in "ABD"}, "upper_layers": up,
+                       "wall_s": time.time() - t0, **A._r(res, 6)})
+        _free(mw)
+        v = res["fixed"]["v"]
+        r = lambda k: (sum(v[k][l] for l in up) / max(sum(v["base"][l] for l in up), 1e-30)) ** 0.5
+        prog.tick(extra=f"| {t['kind']} D {len(t['D'])} tok, V layers {up[0]}-{up[-1]}: ||err|| / ||F_AB - F_0|| "
+                        f"sum {r('sum'):.2f} mean {r('mean'):.2f} odds {r('odds'):.2f} swap bound {r('swap'):.2f}")
+    from .analyze import gate_stats, report_gate
+    try:
+        report_gate(gate_stats(_rows(path, "GATE")))
+    except Exception as e:  # the table must never stop the run
+        print(f"[E/GATE {tag}] table failed: {e!r}", flush=True)
+
+
+def run_dyn(mw, args, path, tag):
+    """Dynamic few-shot: every test question gets its own k demos out of a pool, so
+    the same ordered PAIR of demos recurs across prompt assemblies. One unit = one
+    (condition, question). The pair store and the base encodings live for the whole
+    run of this worker; a resumed run starts with an empty store (the answers are the
+    same, only ``n_new_pairs`` of the first units differs; the recurrence statistics
+    come from the logged demo orders, not from the store)."""
+    pool, prefix, tests = load_dyn(mw.tokenizer, n_pool=args.e_dyn_pool, n_test=args.n_e_dyn, k=args.e_dyn_k)
+    tests = _shard(tests, args.shard, args.nshards)
+    units = [(c, t) for t in tests for c in DYN_CONDITIONS]
+    key = lambda c, t: f"DYN/{c}/{t['i']}"
+    done = _done_keys(path)
+    todo = [(c, t) for c, t in units if key(c, t) not in done]
+    prog = Progress(f"E/DYN {tag}", len(units), len(units) - len(todo), unit="assembly", every_n=20)
+    labels = list(TREC_LABELS.values())
+    memo, store = {}, M.PairStore()
+    ok = {c: {a: 0 for a in E_ARMS_DYN} for c in DYN_CONDITIONS}
+    seen = {c: 0 for c in DYN_CONDITIONS}
+    for cond, t in todo:
+        t0 = time.time()
+        ids = t[cond]
+        parts = Parts(prefix=prefix, chunks=[pool[j]["tokens"] for j in ids], suffix=t["suffix"])
+        E = parts.ctx_end
+        spans = [(s, s + len(x)) for s, x in zip(parts.starts, parts.chunks)]
+        enc = A.Encodings(mw, parts, memo=memo)
+        full = A.prepare_context(mw, parts, enc, "full")
+        add = M.additive_kv(mw, parts, enc, true_cache=full.cache, store=store, variants=("top1", "odds"))
+        res, ref = {}, None
+        for arm in E_ARMS_DYN:
+            cache = (full.cache if arm == "full" else A.prepare_context(mw, parts, enc, arm).cache
+                     if arm == "shared" else add.caches[arm[4:]])
+            a = A.answer(mw, cache, E, t["suffix"], spans, max_new=args.b2_max_new, ref=ref, stop_newline=True,
+                         keep_logits=(arm == "full"))
+            if arm == "full":
+                ref = a.pop("_ref")
+            pr = parse_trec(a["pred"], labels)
+            res[arm] = {"raw": a["pred"], "pred": pr["strict"], "pred_lenient": pr["lenient"],
+                        "well_formed": pr["well_formed"], "correct": pr["strict"] == t["label"],
+                        "correct_lenient": pr["lenient"] == t["label"], "n_gen": a["n_gen"],
+                        "nonfinite": a["nonfinite"], "kl_full": A._r(a["kl_full"]), "top1_agree": a["top1_agree"],
+                        "same_text": a["same_text"], "tf_lp_full": A._r(a["tf_lp_full"])}
+            ok[cond][arm] += res[arm]["correct"]
+        seen[cond] += 1
+        k = len(ids)
+        _append(path, {"key": key(cond, t), "exp": "E", "part": "DYN", "cond": cond, "i": t["i"],
+                       "label": t["label"], "demos": ids, "k": k, "n_pool": len(pool),
+                       "ctx_tokens": E - len(prefix), "chunk_tokens": [len(c) for c in parts.chunks],
+                       "pair_uses": k * (k - 1) // 2, "n_new_pairs": add.n_pairs, "n_pair_hits": add.n_pair_hits,
+                       "n_new_gap": add.n_gap, "n_gap_hits": add.n_gap_hits, "store_pairs": len(store),
+                       "t_pairs": add.t_pairs, "resid": A._r(add.resid), "top": add.top, "top_odds": add.top_odds,
+                       "wall_s": time.time() - t0, "arms": res})
+        add_new, add_hits = add.n_pairs, add.n_pair_hits
+        del full, add
+        _free(mw)
+        prog.tick(extra=f"| {cond}: acc so far " + " ".join(f"{a} {ok[cond][a] / max(1, seen[cond]):.2f}"
+                                                            for a in E_ARMS_DYN)
+                        + f" | store {len(store)} pairs; last assembly: {add_new} new, {add_hits} from the store")
 
 
 # ----------------------------------------------------------------------------
@@ -271,12 +401,16 @@ def run_d(mw, args, path, tag):
 
 
 def run_e(mw, args, path, tag):
+    if args.n_e_gate > 0:
+        run_gate(mw, args, path, tag)
     if args.n_e_graph > 0:
         items = load_graph(mw.tokenizer, n=args.n_e_graph)
         _qa_part(mw, args, path, tag, "E", "G", items, E_ARMS,
-                 lambda mw_, parts: e_builder(mw_, parts, matrix=True))
+                 lambda mw_, parts: e_builder(mw_, parts, matrix=True, tg=True))
     if args.n_e > 0:
         items = load_longbench(mw.tokenizer, n_per=args.n_e, max_ctx_tokens=args.max_ctx)
         _qa_part(mw, args, path, tag, "E", "A", items, E_ARMS, e_builder)
     if args.n_e_b2 > 0:
-        _b2_part(mw, args, path, tag, "E", E_ARMS, e_builder, args.n_e_b2)
+        _b2_part(mw, args, path, tag, "E", E_ARMS_B2, e_builder, args.n_e_b2)
+    if args.n_e_dyn > 0:
+        run_dyn(mw, args, path, tag)

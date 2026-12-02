@@ -856,12 +856,287 @@ def resid_stats(rows):
                           "storage_copies_top2_mean": mean("storage_copies_top2"),
                           "pairs_encoded_adj_mean": mean("n_adj"), "gap_encodes_mean": mean("n_gap"),
                           "pairs_encoded_tg_mean": mean("n_tg"),
+                          "online_delta_loads_all_mean": mean("online_delta_loads_all"),
+                          "online_delta_loads_top1_mean": mean("online_delta_loads_top1"),
+                          "online_delta_loads_top2_mean": mean("online_delta_loads_top2"),
                           "t_adj_mean_s": mean("t_adj"), "t_tg_mean_s": mean("t_tg")}
+    return out
+
+
+def upper_layers(n_layers):
+    """The layers reported one by one in E: the top third (24-35 of 36)."""
+    return list(range(round(2 * n_layers / 3), n_layers))
+
+
+def _ratio(num, den, idx):
+    """sqrt(sum num / sum den) over units, paired bootstrap (the same resample for both)."""
+    num, den = np.asarray(num, float), np.asarray(den, float)
+    if len(num) == 0 or den.sum() <= 0:
+        return dict(ratio=float("nan"), lo=float("nan"), hi=float("nan"), n=len(num))
+    b = np.sqrt(num[idx].sum(1) / np.maximum(den[idx].sum(1), 1e-300))
+    return dict(ratio=float(math.sqrt(num.sum() / den.sum())), lo=float(np.percentile(b, 2.5)),
+                hi=float(np.percentile(b, 97.5)), n=len(num))
+
+
+GATE_EST = ("sum", "mean", "odds", "odds_same")
+
+
+def _gate_block(rows, scheme, layers, x, idx):
+    """One table cell: triples ``rows``, ``fixed`` or ``packed`` numbers, a layer set,
+    K or V. Ratios are ||error|| / ||F_AB - F_0|| (root of sums over triples)."""
+    s = lambda r, k: sum(r[scheme][x][k][l] for l in layers)
+    den = [s(r, "base") for r in rows]
+    true = [s(r, "true") for r in rows]
+    out = {"n": len(rows), "den_abs": float(math.sqrt(np.mean(den))) if rows else float("nan"),
+           "den_rel": float(math.sqrt(sum(den) / max(sum(true), 1e-300))) if rows else float("nan"),
+           "ratios": {}}
+    have = lambda k: bool(rows) and k in rows[0][scheme][x]
+    for k in GATE_EST:
+        if have(k):
+            out["ratios"][k] = _ratio([s(r, k) for r in rows], den, idx)
+    par = "oracle_parent" if scheme == "fixed" else "oracle_parent_packed"
+    out["ratios"]["single_oracle"] = _ratio([s(r, "p" + (r.get(par) or r["oracle_parent"])) for r in rows], den, idx)
+    if have("swap"):   # commutative lower bound, and the worse of the two orders for the estimates
+        out["ratios"]["swap_bound"] = _ratio([s(r, "swap") for r in rows], den, idx)
+        for k in ("sum", "odds"):
+            out["ratios"][f"{k}_worse_order"] = _ratio([max(s(r, k), s(r, "ba_" + k)) for r in rows], den, idx)
+    for k in ("place0", "placeA", "placeB"):
+        if have(k):
+            out["ratios"][k] = _ratio([s(r, k) for r in rows], den, idx)
+    return out
+
+
+def gate_stats(rows):
+    """E0, the gate test. Per group of triples (dep / ctrl / all), position scheme
+    (fixed = reserved, packed) and K / V: the upper layers aggregated, each upper layer
+    alone, and all layers aggregated."""
+    rows = [r for r in rows if r.get("part", "GATE") == "GATE"]
+    if not rows:
+        return {}
+    L = rows[0]["n_layers"]
+    up = upper_layers(L)
+    out = {"n": {}, "n_layers": L, "upper_layers": up, "groups": {}}
+    for grp in ("dep", "ctrl", "all"):
+        sel = [r for r in rows if grp == "all" or r["kind"] == grp]
+        out["n"][grp] = len(sel)
+        g = {}
+        for scheme in ("fixed", "packed"):
+            ss = [r for r in sel if r.get(scheme)]
+            if not ss:
+                continue
+            idx = _idx(len(ss))
+            g[scheme] = {"n": len(ss)}
+            for x in ("k", "v"):
+                g[scheme][x] = {"upper": _gate_block(ss, scheme, up, x, idx),
+                                "all": _gate_block(ss, scheme, range(L), x, idx),
+                                "by_layer": {str(l): _gate_block(ss, scheme, [l], x, idx) for l in up}}
+        if grp == "dep" and sel:
+            g["oracle_is_bridge"] = wilson(sum(r["oracle_parent"] == r.get("bridge_slot") for r in sel), len(sel))
+        out["groups"][grp] = g
+    # the pre-registered reading: dependent triples, reserved positions, upper layers
+    dep = out["groups"]["dep"].get("fixed")
+    if dep:
+        rat = lambda k, x: dep[x]["upper"]["ratios"][k]
+        v = {}
+        for k in ("sum", "mean", "odds"):
+            v[k] = {x: bool(rat(k, x)["hi"] < 1) for x in ("k", "v")}                       # closer than base
+            v[k + "_clearly"] = {x: bool(rat(k, x)["hi"] < 1 and rat(k, x)["ratio"] ** 2 <= 0.5) for x in ("k", "v")}
+        v["swap_bound_at_least_half_base"] = {x: bool(rat("swap_bound", x)["ratio"] >= 0.5) for x in ("k", "v")}
+        out["verdict"] = v
+    return out
+
+
+def report_gate(g):
+    if not g:
+        return
+    up, L = g["upper_layers"], g["n_layers"]
+    print(f"\n== E0 GATE TEST: D after A and B, {g['n']['dep']} dependent + {g['n']['ctrl']} control triples, "
+          f"layers {up[0]}-{up[-1]} of {L} ==", flush=True)
+    print("   ratio = ||error of the estimate|| / ||F_AB - F_0|| over D's rows (root of sums over triples), "
+          "paired bootstrap 95% CI.\n   sum: I = F_AB - F_A - F_B + F_0 (plain sum of deltas); mean: half of each "
+          "delta; odds: odds-normalised sum;\n   single: best single parent (oracle); swap: ||F_AB - F_BA|| / 2 = "
+          "lower bound for ANY commutative estimator.\n   |den| = RMS over triples of ||F_AB - F_0||; rel = that "
+          "norm relative to ||F_AB||.")
+    c = lambda e: "n/a" if not e or math.isnan(e["ratio"]) else f"{e['ratio']:.3f} [{e['lo']:.3f}, {e['hi']:.3f}]"
+    for scheme, lab in (("fixed", "RESERVED positions"), ("packed", "PACKED positions (smaller set)")):
+        for grp in ("dep", "ctrl"):
+            b = g["groups"][grp].get(scheme)
+            if not b:
+                continue
+            print(f"  -- {lab}, {grp} (n={b['n']})")
+            cols = ["sum", "mean", "odds", "single_oracle"] + (["swap_bound"] if scheme == "fixed" else [])
+            print(f"     {'':3s}{'layers':>7s} {'|den|':>9s} {'rel':>6s}  " + "  ".join(f"{k:>22s}" for k in cols))
+            for x in ("k", "v"):
+                cells = [("upper", b[x]["upper"]), ("all", b[x]["all"])] + [(l, e) for l, e in b[x]["by_layer"].items()]
+                for name, e in cells:
+                    print(f"     {x.upper():3s}{name:>7s} {e['den_abs']:9.3f} {e['den_rel']:6.3f}  "
+                          + "  ".join(f"{c(e['ratios'].get(k)):>22s}" for k in cols))
+            e = b["v"]["upper"]["ratios"]
+            if scheme == "fixed":
+                print(f"     worse of the two orders, V upper: sum {c(e.get('sum_worse_order'))}, odds "
+                      f"{c(e.get('odds_worse_order'))}; odds with the same-layer mass (diagnostic): K "
+                      f"{c(b['k']['upper']['ratios'].get('odds_same'))} V {c(e.get('odds_same'))}")
+            else:
+                print(f"     placement, ||F_x(packed) - F_x(reserved)|| / ||F_AB - F_0(packed)||, upper: "
+                      + "; ".join(f"{x.upper()} " + ", ".join(f"{k[5:]} {c(b[x]['upper']['ratios'].get(k))}"
+                                                              for k in ("place0", "placeA", "placeB"))
+                                  for x in ("k", "v")))
+    ob = g["groups"]["dep"].get("oracle_is_bridge")
+    if ob:
+        print(f"  oracle single parent is the bridge paragraph in {_w(ob)} of the dependent triples")
+    v = g.get("verdict")
+    if v:
+        yn = lambda d: f"K {'yes' if d['k'] else 'NO'}, V {'yes' if d['v'] else 'NO'}"
+        print("  PRE-REGISTERED READING (dependent triples, reserved positions, upper layers; closer = CI of the "
+              "ratio entirely below 1; clearly = and squared error at least halved):")
+        for k in ("sum", "mean", "odds"):
+            print(f"    {k:5s} closer than the base alone: {yn(v[k])}; clearly: {yn(v[k + '_clearly'])}")
+        print(f"    swap bound at least half the base error (no commutative estimator can rescue both orders): "
+              f"{yn(v['swap_bound_at_least_half_base'])}", flush=True)
+
+
+def recurrence(orders):
+    """How often an ORDERED pair of demos recurs across prompt assemblies. ``orders``:
+    one list of pool ids per assembly, in prompt order; the pair (i | j) is used
+    whenever j stands before i."""
+    seen, pools = set(), set()
+    uses = hits = hits2 = uses2 = 0
+    curve = []
+    half = len(orders) // 2
+    for t, o in enumerate(orders):
+        pools.update(o)
+        for a in range(len(o)):
+            for b in range(a):
+                p = (o[a], o[b])
+                uses += 1
+                hit = p in seen
+                hits += hit
+                if t >= half:
+                    uses2 += 1
+                    hits2 += hit
+                seen.add(p)
+        curve.append([t + 1, len(seen)])
+    step = max(1, len(curve) // 20)
+    n = len(pools)
+    return {"assemblies": len(orders), "pair_uses": uses, "distinct_ordered": len(seen),
+            "distinct_unordered": len({frozenset(p) for p in seen}),
+            "uses_per_distinct": uses / max(1, len(seen)), "hit_rate": hits / max(1, uses),
+            "hit_rate_second_half": hits2 / max(1, uses2), "demos_seen": n, "order_free_store": n * (n - 1),
+            "curve": [c for i, c in enumerate(curve) if (i + 1) % step == 0 or i == len(curve) - 1]}
+
+
+def dyn_stats(rows):
+    """E-DYN: accuracy per arm and condition, paired differences, residuals, recurrence."""
+    out = {}
+    for cond in sorted({r["cond"] for r in rows}):
+        sel = sorted((r for r in rows if r["cond"] == cond), key=lambda r: r["i"])
+        arms = list(sel[0]["arms"])
+        idx = _idx(len(sel))
+        c = lambda a, f="correct": np.array([float(r["arms"][a][f]) for r in sel])
+        e = {"n": len(sel), "k": sel[0]["k"], "n_pool": sel[0]["n_pool"],
+             "ctx_tokens_mean": float(np.mean([r["ctx_tokens"] for r in sel])),
+             "acc": {a: wilson(int(c(a).sum()), len(sel)) for a in arms}, "kl_full": {}, "diff": {}}
+        for a in arms:
+            if a != "full":
+                e["kl_full"][a] = float(c(a, "kl_full").mean())
+                e["diff"][f"{a} - full"] = boot_mean(c(a) - c("full"), idx)
+            if a.startswith("add_"):
+                e["diff"][f"{a} - shared"] = boot_mean(c(a) - c("shared"), idx)
+        if "add_odds" in arms and "add_top1" in arms:
+            e["diff"]["add_odds - add_top1"] = boot_mean(c("add_odds") - c("add_top1"), idx)
+        e["resid"] = resid_stats(sel)
+        e["recurrence"] = recurrence([r["demos"] for r in sel])
+        k = sel[0]["k"]
+        e["break_even_hit_rate"] = 1 - 2 / (k - 1) if k > 1 else float("nan")
+        e["pairs_encoded_logged"] = int(sum(r["n_new_pairs"] for r in sel))
+        e["gap_controls_encoded_logged"] = int(sum(r["n_new_gap"] for r in sel))
+        out[cond] = e
+    if len(out) > 1:   # one store serves both conditions: the union over the whole run
+        allr = sorted(rows, key=lambda r: (r["i"], r["cond"]))
+        out["both"] = {"recurrence": recurrence([r["demos"] for r in allr])}
+    return out
+
+
+def resid_upper(rows):
+    """Criterion (i) on real prompts: R = sqrt(mean residual(variant) / mean residual(base
+    of its scheme)) over the upper layers, paired bootstrap over prompts."""
+    rows = [r for r in rows if r.get("resid")]
+    if not rows:
+        return {}
+    L = len(rows[0]["resid"]["base"]["v"])
+    up = upper_layers(L)
+    idx = _idx(len(rows))
+    m = lambda v, x: [float(np.mean([r["resid"][v][x][l] for l in up])) for r in rows]
+    out = {"n": len(rows), "upper_layers": up, "variants": {}}
+    for v in rows[0]["resid"]:
+        ref = "base_tg" if v.endswith("_tg") else "base"
+        if v == ref:
+            continue
+        e = {x: _ratio(m(v, x), m(ref, x), idx) for x in ("k", "v")}
+        e["closer"] = bool(e["k"]["hi"] < 1 and e["v"]["hi"] < 1)
+        e["clearly"] = bool(e["closer"] and e["k"]["ratio"] ** 2 <= 0.5 and e["v"]["ratio"] ** 2 <= 0.5)
+        out["variants"][v] = e
+    if "odds" in rows[0]["resid"] and "odds_top2" in rows[0]["resid"]:
+        out["top2_over_all"] = {x: _ratio(m("odds_top2", x), m("odds", x), idx) for x in ("k", "v")}
+    return out
+
+
+MARGIN = 0.03   # the non-inferiority / equivalence margin on F1 (as in C1)
+
+
+def e_criteria(items, gate=None, resid=None):
+    """The three criteria of the second amendment, on one set of QA items (primary
+    subset, pooled over datasets). Verdicts are booleans or None (= undecidable)."""
+    sel = [r for r in items if _primary(r)]
+    out = {"n": len(sel)}
+    if not sel or "add_odds" not in sel[0]["arms"]:
+        return out
+    idx = _idx(len(sel))
+    f = lambda a: _g(sel, a, "f1")
+    d = lambda a, b: boot_mean(f(a) - f(b), idx)
+    arms = sel[0]["arms"]
+    out["f1"] = {a: float(f(a).mean()) for a in arms}
+    out["flops_frac"] = {a: float(_g(sel, a, "flops_frac").mean()) for a in arms}
+    # (i)
+    g_ok = None if not gate or "verdict" not in gate else all(gate["verdict"]["odds_clearly"].values())
+    r_ok = None if not resid or "odds" not in resid.get("variants", {}) else resid["variants"]["odds"]["clearly"]
+    out["i"] = {"gate_odds_clearly_closer": g_ok, "resid_odds_clearly_closer": r_ok,
+                "met": None if g_ok is None or r_ok is None else bool(g_ok and r_ok)}
+    # (ii)
+    ii = {}
+    if "rerot" in arms:
+        for a in ("add_odds", "add_odds_top2", "add_top1", "add_mean", "add_all", "shared"):
+            if a in arms:
+                ii[a] = {"recovery": recovery(f(a), f("rerot"), f("full"), idx)}
+                if "blend15" in arms:
+                    ii[a]["vs_blend15"] = d(a, "blend15")
+                    ii[a]["matches_blend15"] = bool(ii[a]["vs_blend15"]["lo"] > -MARGIN)
+        rec = ii["add_odds"]["recovery"]
+        half = bool(rec["frac"] >= 0.5) if rec["reported"] else None
+        match = ii["add_odds"].get("matches_blend15")
+        # met by either route; if the gap itself is not established and blend15 is not matched: undecidable
+        ii["met"] = True if (half or match) else None if half is None else False
+        ii["recovery_defined"] = rec["reported"]
+    out["ii"] = ii
+    # (iii)
+    iii = {}
+    for a in ("add_odds_top2", "add_top1"):
+        if a in arms:
+            e = d(a, "add_odds")
+            iii[a] = {**e, "within_margin": bool(e["lo"] > -MARGIN and e["hi"] < MARGIN)}
+    if resid and "top2_over_all" in resid:
+        iii["resid_top2_over_all"] = resid["top2_over_all"]
+    iii["met"] = (None if not ii.get("met") else
+                  bool(any(iii[a]["within_margin"] for a in ("add_odds_top2", "add_top1") if a in iii)))
+    out["iii"] = iii
     return out
 
 
 def analyze_e(rows):
     out = {}
+    gate = gate_stats([r for r in rows if r["part"] == "GATE"])
+    if gate:
+        out["GATE"] = gate
     for part in ("G", "A"):
         items = [r for r in rows if r["part"] == part]
         if not items:
@@ -876,6 +1151,8 @@ def analyze_e(rows):
                                           if a.startswith("add_")}
         if part == "G":
             e["gold_pair"] = gold_pair_stats(items)
+        e["resid_upper"] = resid_upper(items)
+        e["criteria"] = e_criteria(items, gate=gate, resid=e["resid_upper"])
         out[part] = e
     b2 = [r for r in rows if r["part"] == "B2"]
     if b2:
@@ -886,7 +1163,12 @@ def analyze_e(rows):
                 uniq.append(r)
         out["B2"] = {"acc": analyze_b2(b2), "vs_shared": b2_vs(b2, "shared"),
                      "resid": {f"k{k}": resid_stats([r for r in uniq if r["k"] == k])
-                               for k in sorted({r["k"] for r in uniq})}}
+                               for k in sorted({r["k"] for r in uniq})},
+                     "resid_upper": {f"k{k}": resid_upper([r for r in uniq if r["k"] == k])
+                                     for k in sorted({r["k"] for r in uniq})}}
+    dyn = [r for r in rows if r["part"] == "DYN"]
+    if dyn:
+        out["DYN"] = dyn_stats(dyn)
     return out
 
 
@@ -984,6 +1266,7 @@ def report_new(res):
             if "split" in k:
                 print(f"  {k:16s} vs shared_blend15 (token dial, same base): {_ci(e)}")
     e = res.get("E", {})
+    report_gate(e.get("GATE"))
     for part in ("G", "A"):
         x = e.get(part)
         if not x:
@@ -993,6 +1276,8 @@ def report_new(res):
         for arm, v in x["vs_shared"].get("primary", {}).items():
             print(f"  {arm} - shared: F1 {_ci(v.get('f1'))}  tf_lp {_ci(v.get('tf_lp_full'))}")
         _resid_table(x["resid"], f"E part {part}")
+        _resid_upper_table(x.get("resid_upper"), f"E part {part}")
+        _criteria(x.get("criteria"), f"E part {part}", verdict=(part == "G"))
         g = x.get("gold_pair")
         if g:
             print(f"\n== E dependency graph (n={g['n']}): do the two gold supporting passages stand out? ==")
@@ -1026,6 +1311,87 @@ def report_new(res):
         _b2_table(e["B2"]["acc"], "E on B2", e["B2"].get("vs_shared"))
         for k, r in e["B2"]["resid"].items():
             _resid_table(r, f"E on B2 {k}")
+            _resid_upper_table(e["B2"].get("resid_upper", {}).get(k), f"E on B2 {k}")
+    _dyn_table(e.get("DYN"))
+
+
+def _rt(e):
+    return "n/a" if not e or math.isnan(e["ratio"]) else f"{e['ratio']:.3f} [{e['lo']:.3f}, {e['hi']:.3f}]"
+
+
+def _resid_upper_table(r, title):
+    if not r:
+        return
+    up = r["upper_layers"]
+    print(f"  {title}, criterion (i) on real prompts: R = sqrt(residual / residual of the base), layers "
+          f"{up[0]}-{up[-1]}, n={r['n']} (closer: CI below 1 for K and V; clearly: and R^2 <= 0.5)")
+    for v, e in r["variants"].items():
+        print(f"    {v:10s} K {_rt(e['k']):>22s}  V {_rt(e['v']):>22s}  closer {'yes' if e['closer'] else 'no':3s} "
+              f"clearly {'yes' if e['clearly'] else 'no'}")
+    if "top2_over_all" in r:
+        t = r["top2_over_all"]
+        print(f"    odds_top2 / odds (sqrt of the residual ratio): K {_rt(t['k'])}  V {_rt(t['v'])}")
+
+
+def _criteria(c, title, verdict=True):
+    if not c or "ii" not in c:
+        return
+    yn = lambda b: "undecidable" if b is None else "MET" if b else "NOT met"
+    print(f"\n== {title}: the three pre-registered criteria (primary subset pooled, n={c['n']})"
+          + ("" if verdict else "; shown WITHOUT a verdict: no power on these items") + " ==")
+    print("  F1: " + "  ".join(f"{a} {v:.3f}" for a, v in c["f1"].items()))
+    i = c["i"]
+    print(f"  (i) add_odds clearly closer than the base in the upper layers: gate {yn(i['gate_odds_clearly_closer'])}, "
+          f"real prompts {yn(i['resid_odds_clearly_closer'])}" + (f" -> {yn(i['met'])}" if verdict else ""))
+    ii = c["ii"]
+    for a, e in ii.items():
+        if not isinstance(e, dict):
+            continue
+        rec = e["recovery"]
+        rs = (f"{rec['frac']:.2f} [{rec['lo']:.2f}, {rec['hi']:.2f}]" if rec["reported"]
+              else f"undefined (full - rerot {_ci(rec['gap'])})")
+        print(f"  (ii) {a:14s} recovery of the rerot -> full F1 gap {rs}; F1 - blend15 {_ci(e.get('vs_blend15'))}"
+              + (f", matches blend15 (CI above -{MARGIN}): {'yes' if e.get('matches_blend15') else 'no'}"
+                 if "vs_blend15" in e else "")
+              + f"; online flops {c['flops_frac'].get(a, float('nan')):.2f} vs blend15 "
+                f"{c['flops_frac'].get('blend15', float('nan')):.2f}")
+    if verdict and "met" in ii:
+        print(f"  (ii) add_odds recovers at least half of the gap, or matches blend15: {yn(ii['met'])}")
+    iii = c["iii"]
+    for a in ("add_odds_top2", "add_top1"):
+        if a in iii:
+            print(f"  (iii) F1({a}) - F1(add_odds) {_ci(iii[a])}, inside +-{MARGIN}: "
+                  f"{'yes' if iii[a]['within_margin'] else 'no'}")
+    if verdict:
+        print(f"  (iii) one or two deltas give nearly the same as all: {yn(iii['met'])}"
+              + ("" if ii.get("met") else " (no verdict unless (ii) is met)"))
+
+
+def _dyn_table(d):
+    if not d:
+        return
+    for cond, e in d.items():
+        if cond == "both":
+            continue
+        r = e["recurrence"]
+        print(f"\n== E-DYN, {cond} demos: k={e['k']} of a pool of {e['n_pool']}, {e['n']} prompt assemblies, "
+              f"context {e['ctx_tokens_mean']:.0f} tokens ==")
+        for a, w in e["acc"].items():
+            print(f"  {a:10s} acc {_w(w)}" + (f"  KL to full {e['kl_full'][a]:.4f}" if a in e["kl_full"] else ""))
+        for k, v in e["diff"].items():
+            print(f"  {k:22s} {_ci(v)}")
+        print(f"  recurrence: {r['pair_uses']} pair uses over {r['assemblies']} assemblies need "
+              f"{r['distinct_ordered']} distinct ordered pairs ({r['distinct_unordered']} unordered) = "
+              f"{r['uses_per_distinct']:.2f} uses per pair; hit rate {r['hit_rate']:.3f} "
+              f"(second half {r['hit_rate_second_half']:.3f}); an order-free store of the {r['demos_seen']} demos "
+              f"seen holds {r['order_free_store']} pairs. Break-even hit rate against recomputing the "
+              f"{e['k']} demos: {e['break_even_hit_rate']:.2f}")
+        print("  distinct pairs after n assemblies: " + " ".join(f"{a}:{b}" for a, b in r["curve"]))
+        _resid_table(e["resid"], f"E-DYN {cond}")
+    if "both" in d:
+        r = d["both"]["recurrence"]
+        print(f"\n  E-DYN, both conditions on one store: {r['pair_uses']} pair uses, {r['distinct_ordered']} "
+              f"distinct ordered pairs, hit rate {r['hit_rate']:.3f} (second half {r['hit_rate_second_half']:.3f})")
 
 
 def _resid_table(r, title):
@@ -1044,6 +1410,10 @@ def _resid_table(r, title):
         print(f"  storage of the order-free store, in copies of the base K/V per passage: "
               f"{o['storage_copies_all_mean']:.1f} (all deltas), {o['storage_copies_top2_mean']:.1f} (top-2 kept), "
               f"{o['storage_copies_top1_mean']:.1f} (top-1 kept)")
+        if not math.isnan(o.get("online_delta_loads_all_mean", float("nan"))):
+            print(f"  ONLINE work of the add_* arms (no token is recomputed): delta tensors read, re-rotated and "
+                  f"summed per prompt: {o['online_delta_loads_all_mean']:.1f} (all / mean / odds), "
+                  f"{o['online_delta_loads_top2_mean']:.1f} (top-2), {o['online_delta_loads_top1_mean']:.1f} (top-1)")
         print(f"  actually encoded here: {o['pairs_encoded_adj_mean']:.1f} adjacent pairs + "
               f"{o['gap_encodes_mean']:.1f} gap-only controls ({o['t_adj_mean_s']:.1f} s), "
               f"{o['pairs_encoded_tg_mean']:.1f} true-gap pairs ({o['t_tg_mean_s']:.1f} s)")

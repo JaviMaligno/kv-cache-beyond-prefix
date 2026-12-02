@@ -10,6 +10,10 @@ D  layer-split reuse       per passage, cache the lower layers (K/V of layers < 
 E  pairwise-additive       K/V(i | everything before) ~= base(i) + sum_j delta(i|j),
                            with base(i) = i encoded alone after the prefix and
                            delta(i|j) = (i encoded as [prefix][j][i]) - base(i).
+                           The plain sum overshoots (softmax normalisation); the
+                           odds-normalised sum weights each delta by the attention
+                           mass recorded in the pair encode. The gate test that
+                           measures the omitted interaction directly is in ``gate``.
 
 All three go through ``core.forward_tokens``; exactness is checked in
 ``tests/test_new_methods.py``.
@@ -284,8 +288,126 @@ def encode_after(mw: ModelWrap, pre: KV, tokens, pos: int, inplace: bool = False
     return c.slice(s, s + n)
 
 
-ADD_VARIANTS = ("base", "all", "mean", "top1", "top2", "gap", "c_all", "c_mean", "c_top1", "cg_all")
-TG_VARIANTS = ("base", "all", "mean", "top1", "top2")
+# ---- odds-normalised sum (second amendment of 2026-12-02) -------------------------
+
+ODDS_EPS = 1e-6   # masses are clamped to [0, 1 - ODDS_EPS]
+
+
+def odds_weights(m: torch.Tensor, eps: float = ODDS_EPS) -> torch.Tensor:
+    """Weights of the odds-normalised sum. ``m``: [S, ...], the attention mass that the
+    receiving token puts on source j when j is its ONLY predecessor. With odds
+    o_j = m_j / (1 - m_j):  w_j = [o_j / (1 + sum_l o_l)] / m_j
+                               = 1 / ((1 - m_j) (1 + sum_l o_l)),
+    the second form being finite at m_j = 0. One source gives w = 1."""
+    m = m.clamp(0.0, 1.0 - eps)
+    a = 1.0 / (1.0 - m)
+    return a / (1.0 + (m * a).sum(0, keepdim=True))
+
+
+def compose_odds(base: torch.Tensor, deltas, masses) -> torch.Tensor:
+    """base + sum_j w_j * delta_j. ``deltas[j]`` has base's shape [..., d]; ``masses[j]``
+    its shape without the last dimension."""
+    w = odds_weights(torch.stack(list(masses)))
+    out = base.clone()
+    for j, d in enumerate(deltas):
+        out = out + w[j].unsqueeze(-1).to(d.dtype) * d
+    return out
+
+
+def layer_mass(M_: torch.Tensor, mode: str = "cum") -> torch.Tensor:
+    """Which attention mass weights the K/V delta of layer l. ``M_``: [L, n], the mass
+    of each layer's attention on the predecessor (head mean).
+    ``cum``  the K/V of layer l are computed from the hidden state ENTERING layer l,
+             which the attention of layers 0..l-1 produced: their mean mass (layer 0:
+             0, its K/V carry no delta at all). This is what ``odds`` uses.
+    ``same`` layer l's own mass (the literal reading; diagnostic ``odds_same``)."""
+    if mode == "same":
+        return M_
+    assert mode == "cum"
+    L = M_.shape[0]
+    cs = torch.cumsum(M_, 0)
+    out = torch.zeros_like(M_)
+    if L > 1:
+        out[1:] = cs[:-1] / torch.arange(1, L, device=M_.device, dtype=M_.dtype)[:, None]
+    return out
+
+
+class AttnProbe:
+    """Attention probabilities of the rows of the LAST ``forward_tokens`` call, without
+    touching ``core``: forward hooks on every layer's ``q_proj`` keep the query
+    projections; the keys are read from the cache afterwards (at layer l the cache
+    holds exactly the keys that layer's attention used).
+
+        with AttnProbe(mw) as probe:
+            forward_tokens(mw, cache, slots, ids, pos_offset=...)
+            mass = probe.mass(cache, slots, slots + pos_offset, spans)   # [L, H, n, S]
+    """
+
+    def __init__(self, mw: ModelWrap):
+        self.mw, self.q, self._h = mw, {}, []
+
+    def __enter__(self):
+        for li, layer in enumerate(self.mw.model.model.layers):
+            self._h.append(layer.self_attn.q_proj.register_forward_hook(
+                lambda mod, inp, out, li=li: self.q.__setitem__(li, out.detach())))
+        return self
+
+    def __exit__(self, *a):
+        for h in self._h:
+            h.remove()
+        self._h, self.q = [], {}
+
+    @torch.no_grad()
+    def mass(self, cache: KV, slots: torch.Tensor, positions: torch.Tensor, spans) -> torch.Tensor:
+        """Per layer and head, the softmax mass each row puts on each (start, end) slot
+        span: float32 [L, H, n, len(spans)]. Causal by slot, like the forward."""
+        mw = self.mw
+        slots, positions = slots.to(mw.device).long(), positions.to(mw.device).long()
+        n, T = slots.numel(), int(slots[-1]) + 1
+        if not spans:
+            return torch.zeros(mw.n_layers, mw.n_heads, n, 0)
+        n_rep = mw.n_heads // mw.n_kv_heads
+        cos, sin = mw.rotary(self.q[0], positions[None])
+        allowed = torch.arange(T, device=mw.device)[None, :] <= slots[:, None]
+        out = []
+        for li, layer in enumerate(mw.model.model.layers):
+            attn = layer.self_attn
+            q = self.q[li]
+            assert q.shape[1] == n, "the probe holds another forward's rows"
+            q = q.view(1, n, mw.n_heads, mw.head_dim).transpose(1, 2)
+            if hasattr(attn, "q_norm"):
+                q = attn.q_norm(q)
+            q, _ = mw._apply_rope(q, q, cos, sin)
+            K = cache.k[li][:, :, :T]
+            K = K if n_rep == 1 else K.repeat_interleave(n_rep, dim=1)
+            sc = torch.matmul(q.float(), K.float().transpose(-1, -2)) * attn.scaling
+            p = torch.softmax(sc.masked_fill(~allowed[None, None], float("-inf")), dim=-1)[0]
+            out.append(torch.stack([p[:, :, a:b].sum(-1) for a, b in spans], -1))
+        return torch.stack(out)
+
+
+class PairStore:
+    """What a deployed pair store would hold for the ADJACENT scheme, keyed by token
+    ids so that a pair is found again wherever the two passages sit (dynamic few-shot:
+    the same ordered pair recurs across prompt assemblies).
+    (i, j)    -> raw delta of i after j at the common position (K, V per layer), the
+                 attention mass of i's tokens on j [L, n] and its per-head mean [L, H]
+    (i, n_j)  -> gap-only delta of i moved n_j positions (the positional control)
+    Tensors are kept on the CPU. One store serves ONE prefix."""
+
+    def __init__(self):
+        self.pairs, self.gaps, self.prefix = {}, {}, None
+
+    def __len__(self):
+        return len(self.pairs)
+
+    def mass(self, i_tokens, j_tokens) -> torch.Tensor:
+        return self.pairs[(tuple(i_tokens), tuple(j_tokens))][2]
+
+
+ADD_VARIANTS = ("base", "all", "mean", "top1", "top2", "gap", "c_all", "c_mean", "c_top1", "cg_all",
+                "odds", "odds_top2", "odds_same")
+TG_VARIANTS = ("base", "all", "mean", "top1", "top2", "odds")
 
 
 @dataclass
@@ -303,10 +425,17 @@ class AddResult:
     base_tokens: int = 0             # extra base encodes (true-gap variant only)
     t_pairs: float = 0.0
     top: list = field(default_factory=list)   # per chunk: predecessors ranked by ``scores``
+    mass: list = None                # m x m: attention mass of i's tokens on j in the pair encode
+                                     # (mean over layers, heads and tokens)
+    top_odds: list = field(default_factory=list)   # per chunk: predecessors ranked by ``mass`` (= by odds)
+    mass_head: list = None           # [L][H]: that mass per layer and head, mean over the pairs used
+    n_pair_hits: int = 0             # pairs / gap-only controls taken from a ``PairStore``
+    n_gap_hits: int = 0
 
 
 def additive_kv(mw: ModelWrap, parts: Parts, enc: Encodings, true_cache: KV | None = None, gap: str = "adj",
-                matrix: bool = False, variants=None, gap_control: bool = True, extra: int = 64) -> AddResult:
+                matrix: bool = False, variants=None, gap_control: bool = True, extra: int = 64,
+                store: PairStore | None = None) -> AddResult:
     """Assemble the context K/V of every chunk i as base(i) + (a sum of) pair deltas.
 
     Definitions (P = prefix length, n_j = len(chunk j), s_i = true start of chunk i):
@@ -355,8 +484,19 @@ def additive_kv(mw: ModelWrap, parts: Parts, enc: Encodings, true_cache: KV | No
       c_top1  base + the content delta of the top-1 predecessor
       cg_all  base + G / i + (R - G)   one positional term + every content delta: the
               additive hypothesis with the gap counted once, as in the real prompt
+      both schemes (second amendment of 2026-12-02; no gap control needed):
+      odds    base + sum_j w_j d_raw(i|j), the odds-normalised sum: w_j from the
+              attention mass of i's tokens on j in the pair encode (``odds_weights``),
+              per token and per layer, layer l using the mean mass of layers < l
+              (``layer_mass``). One predecessor: w = 1.
+      adj only:
+      odds_top2   the same over the two predecessors with the largest mean mass
+      odds_same   diagnostic: layer l weighted with its OWN mass
     Score of (i|j): sqrt of the layer-mean of ||dV_l||^2 / ||V_base,l||^2 (relative
     value-delta norm), for the raw, gap-only and content deltas.
+
+    ``store`` (adj only): a ``PairStore`` shared across prompts; pairs and gap-only
+    controls found there are not encoded again (``n_pair_hits``, ``n_gap_hits``).
 
     ``matrix=True`` (adj only) also encodes pairs with j AFTER i in the prompt, to fill
     the full m x m score matrices; those never enter the sums.
@@ -368,7 +508,7 @@ def additive_kv(mw: ModelWrap, parts: Parts, enc: Encodings, true_cache: KV | No
     single raw pair delta that minimises the value residual (chosen WITH the truth: a
     bound on what one pair can do).
     """
-    assert gap in ("adj", "true") and not (matrix and gap == "true")
+    assert gap in ("adj", "true") and not (matrix and gap == "true") and not (store is not None and gap == "true")
     ctrl = gap_control and gap == "adj"
     scheme = [v for v in (ADD_VARIANTS if gap == "adj" else TG_VARIANTS)
               if ctrl or v not in ("gap", "c_all", "c_mean", "c_top1", "cg_all")]
@@ -378,8 +518,16 @@ def additive_kv(mw: ModelWrap, parts: Parts, enc: Encodings, true_cache: KV | No
     m = len(chunks)
     sysc = enc.sys_prefix()
     grid = lambda: [[None] * m for _ in range(m)]
-    res = AddResult(caches={}, resid={}, scores=grid(), scores_raw=grid(), scores_gap=grid() if ctrl else None)
+    res = AddResult(caches={}, resid={}, scores=grid(), scores_raw=grid(), scores_gap=grid() if ctrl else None,
+                    mass=grid())
     tbase = {}
+    modes = ("cum", "same") if gap == "adj" else ("cum",)
+    mh_sum, mh_n = torch.zeros(L, mw.n_heads), 0
+    if store is not None:
+        assert store.prefix in (None, tuple(parts.prefix)), "one PairStore serves one prefix"
+        store.prefix = tuple(parts.prefix)
+    dev = mw.device
+    wide = lambda x: x[None, None, :, None]     # [n] -> broadcast over heads and dims
 
     def base(i) -> KV:
         if gap == "adj" or starts[i] == P:
@@ -389,11 +537,16 @@ def additive_kv(mw: ModelWrap, parts: Parts, enc: Encodings, true_cache: KV | No
             res.base_tokens += len(chunks[i])
         return tbase[i]
 
-    def pair(i, j) -> KV:
+    def pair(i, j):
+        """K/V of i after j, and the attention mass of i's rows on j: [L, H, n]."""
         bj = base(j)
-        pre = KV.concat([sysc, bj], extra_capacity=len(chunks[i]))
+        n = len(chunks[i])
+        pre = KV.concat([sysc, bj], extra_capacity=n)
         pos = P + bj.length if gap == "adj" else starts[i]
-        return encode_after(mw, pre, chunks[i], pos=pos, inplace=True)
+        s = pre.length
+        kv = encode_after(mw, pre, chunks[i], pos=pos, inplace=True)
+        mass = probe.mass(pre, torch.arange(s, s + n), torch.arange(pos, pos + n), [(P, s)])[..., 0]
+        return kv, mass
 
     f = lambda x: x.float()
     sq = lambda x: float(f(x).pow(2).sum())
@@ -402,7 +555,7 @@ def additive_kv(mw: ModelWrap, parts: Parts, enc: Encodings, true_cache: KV | No
     num = {v: {"k": [0.0] * L, "v": [0.0] * L} for v in names}
     den = {"k": [0.0] * L, "v": [0.0] * L}
 
-    with Timer(mw) as tm:
+    with Timer(mw) as tm, AttnProbe(mw) as probe:
         for i in range(m):
             b = base(i)
             n, s = b.length, starts[i]
@@ -416,30 +569,63 @@ def additive_kv(mw: ModelWrap, parts: Parts, enc: Encodings, true_cache: KV | No
                 tV = [true_cache.v[l][:, :, s:s + n] for l in range(L)]
             zeros = lambda: ([torch.zeros_like(x) for x in bK], [torch.zeros_like(x) for x in bV])
             (sumK, sumV), (gsK, gsV) = zeros(), zeros()
-            top, best = [], None
+            fz = lambda: ([torch.zeros_like(x, dtype=torch.float32) for x in bK],
+                          [torch.zeros_like(x, dtype=torch.float32) for x in bV])
+            acc = {md: fz() for md in modes}                       # sum_j d_j / (1 - m_j), float32
+            osum = {md: torch.zeros(L, n, device=dev) for md in modes}   # sum_j o_j
+            top, topo, best = [], [], None
             js = list(range(i)) + ([j for j in range(i + 1, m)] if matrix else [])
             for j in js:
-                pk = pair(i, j)
-                res.n_pairs += 1
-                res.pair_tokens += n
                 back = -base(j).length if gap == "adj" else 0
-                dK = [rerotate(mw, pk.k[l][:, :, :n], back) - bK[l] for l in range(L)]
-                dV = [pk.v[l][:, :, :n] - bV[l] for l in range(L)]
-                del pk
+                pkey = (tuple(chunks[i]), tuple(chunks[j]))
+                if store is not None and pkey in store.pairs:
+                    dK, dV, Mj, Mh = store.pairs[pkey]
+                    dK, dV, Mj = [x.to(dev) for x in dK], [x.to(dev) for x in dV], Mj.to(dev)
+                    res.n_pair_hits += 1
+                else:
+                    pk, mass = pair(i, j)
+                    res.n_pairs += 1
+                    res.pair_tokens += n
+                    dK = [rerotate(mw, pk.k[l][:, :, :n], back) - bK[l] for l in range(L)]
+                    dV = [pk.v[l][:, :, :n] - bV[l] for l in range(L)]
+                    Mj, Mh = mass.mean(1), mass.mean(2).cpu()      # [L, n] head mean; [L, H] token mean
+                    del pk, mass
+                    if store is not None:
+                        store.pairs[pkey] = ([x.cpu() for x in dK], [x.cpu() for x in dV], Mj.cpu(), Mh)
                 res.scores_raw[i][j] = score = rel(dV)
+                res.mass[i][j] = mscore = float(Mj.mean())
                 gK = gV = None
                 if ctrl:
-                    go = encode_after(mw, sysc, chunks[i], pos=P - back)   # i alone, len(j) positions later
-                    res.n_gap += 1
-                    res.gap_tokens += n
-                    gK = [rerotate(mw, go.k[l][:, :, :n], back) - bK[l] for l in range(L)]
-                    gV = [go.v[l][:, :, :n] - bV[l] for l in range(L)]
-                    del go
+                    gkey = (tuple(chunks[i]), -back)
+                    if store is not None and gkey in store.gaps:
+                        gK, gV = ([x.to(dev) for x in y] for y in store.gaps[gkey])
+                        res.n_gap_hits += 1
+                    else:
+                        go = encode_after(mw, sysc, chunks[i], pos=P - back)   # i alone, len(j) positions later
+                        res.n_gap += 1
+                        res.gap_tokens += n
+                        gK = [rerotate(mw, go.k[l][:, :, :n], back) - bK[l] for l in range(L)]
+                        gV = [go.v[l][:, :, :n] - bV[l] for l in range(L)]
+                        del go
+                        if store is not None:
+                            store.gaps[gkey] = ([x.cpu() for x in gK], [x.cpu() for x in gV])
                     res.scores_gap[i][j] = rel(gV)
                     score = rel([a - g for a, g in zip(dV, gV)])
                 res.scores[i][j] = score
                 if j > i:
                     continue
+                mh_sum += Mh
+                mh_n += 1
+                for md in modes:
+                    ml = layer_mass(Mj, md).clamp(0.0, 1.0 - ODDS_EPS)
+                    a = 1.0 / (1.0 - ml)
+                    osum[md] += ml * a
+                    for l in range(L):
+                        acc[md][0][l] += dK[l].float() * wide(a[l])
+                        acc[md][1][l] += dV[l].float() * wide(a[l])
+                topo.append((mscore, j, dK, dV, Mj))
+                topo.sort(key=lambda x: -x[0])
+                del topo[2:]
                 for l in range(L):
                     sumK[l] += dK[l]
                     sumV[l] += dV[l]
@@ -456,11 +642,24 @@ def additive_kv(mw: ModelWrap, parts: Parts, enc: Encodings, true_cache: KV | No
                 top.sort(key=lambda x: -x[0])
                 del top[2:]
             res.top.append([j for _, j, *_ in top])
+            res.top_odds.append([j for _, j, *_ in topo])
 
             def build(v):
                 add = lambda X, D, w=1.0: [a + d * w for a, d in zip(X, D)]
                 if v == "base" or i == 0:
                     return bK, bV
+                if v in ("odds", "odds_same"):
+                    md = "cum" if v == "odds" else "same"
+                    den_ = 1.0 + osum[md]
+                    return ([(bK[l].float() + acc[md][0][l] / wide(den_[l])).to(bK[l].dtype) for l in range(L)],
+                            [(bV[l].float() + acc[md][1][l] / wide(den_[l])).to(bV[l].dtype) for l in range(L)])
+                if v == "odds_top2":
+                    w = odds_weights(torch.stack([layer_mass(Mj, "cum") for *_, Mj in topo]))   # [S, L, n]
+                    K, V = [x.float() for x in bK], [x.float() for x in bV]
+                    for s_, (_, _, dK, dV, _) in enumerate(topo):
+                        K = [K[l] + dK[l].float() * wide(w[s_, l]) for l in range(L)]
+                        V = [V[l] + dV[l].float() * wide(w[s_, l]) for l in range(L)]
+                    return [x.to(bK[0].dtype) for x in K], [x.to(bV[0].dtype) for x in V]
                 if v == "all":
                     return add(bK, sumK), add(bV, sumV)
                 if v == "mean":
@@ -497,8 +696,9 @@ def additive_kv(mw: ModelWrap, parts: Parts, enc: Encodings, true_cache: KV | No
                     den["v"][l] += sq(tV[l])
                     num["oracle1"]["k"][l] += best[1][l]
                     num["oracle1"]["v"][l] += best[2][l]
-            del top, sumK, sumV, gsK, gsV
+            del top, topo, acc, osum, sumK, sumV, gsK, gsV
     res.t_pairs = tm.dt
+    res.mass_head = (mh_sum / max(mh_n, 1)).tolist()
     for v in variants:
         res.caches[v] = KV.concat([sysc] + pieces[v], extra_capacity=extra)
     if true_cache is not None and m > 1:

@@ -8,7 +8,7 @@ import os
 import pytest
 
 from kvreuse.run import main
-from kvreuse.run_new import C_ARMS, E_ARMS, d_arms
+from kvreuse.run_new import C_ARMS, E_ARMS, E_ARMS_B2, E_ARMS_DYN, d_arms
 
 pytestmark = pytest.mark.skipif(os.environ.get("KVREUSE_SKIP_SMOKE") == "1", reason="smoke skipped")
 
@@ -23,6 +23,7 @@ def test_smoke_new_experiments_and_resume(tmp_path):
     args = ["--exp", "C,D,E", "--model", os.environ.get("KVREUSE_TEST_MODEL", "Qwen/Qwen2.5-0.5B-Instruct"),
             "--device", "cpu", "--n-c1", "1", "--n-c2", "3", "--n-c3", "2", "--c2-max-ctx", "400",
             "--n-d", "1", "--n-d-b2", "2", "--n-e-graph", "1", "--n-e", "1", "--n-e-b2", "2",
+            "--n-e-gate", "4", "--n-e-gate-packed", "2", "--n-e-dyn", "2",
             "--b2-k", "16", "--b2-seeds", "0", "--max-ctx", "400", "--out", out]
     main(args)
     c = _lines(os.path.join(out, "C_shard0of1.jsonl"))
@@ -75,28 +76,49 @@ def test_smoke_new_experiments_and_resume(tmp_path):
     for r in b2:
         print(f"[smoke D] {r['key']}: acc {r['accuracy']:.2f} flops {r['flops_frac']:.2f}")
 
-    # E: graph item (full delta matrix), 2 QA items, B2 units
+    # E: gate triples first, graph item (full delta matrix), 2 QA items, B2 units, dynamic few-shot
+    gt = [r for r in e if r["part"] == "GATE"]
     g = [r for r in e if r["part"] == "G"]
     ea = [r for r in e if r["part"] == "A"]
     eb = [r for r in e if r["part"] == "B2"]
-    assert len(g) == 1 and len(ea) == 2 and sorted(r["arm"] for r in eb) == sorted(E_ARMS)
+    dy = [r for r in e if r["part"] == "DYN"]
+    assert [r["part"] for r in e[:4]] == ["GATE"] * 4 and [r["kind"] for r in gt] == ["dep", "ctrl"] * 2
+    for r in gt:
+        assert (r["packed"] is not None) == (r["index"] < 2) and r["oracle_parent"] in ("A", "B")
+        for x in ("k", "v"):
+            f = r["fixed"][x]
+            assert len(f["sum"]) == (L or len(f["sum"])) and f["base"][0] <= 1e-8 * f["true"][0]   # layer 0
+            assert all(v >= 0 for vals in f.values() for v in vals)
+    assert len(g) == 1 and len(ea) == 2 and sorted(r["arm"] for r in eb) == sorted(E_ARMS_B2)
     m = g[0]["n_passages"]
     assert all((g[0]["scores"][i][j] is None) == (i == j) for i in range(m) for j in range(m))
-    for f in ("scores_raw", "scores_gap"):
+    for f in ("scores_raw", "scores_gap", "mass"):
         assert all((g[0][f][i][j] is None) == (i == j) for i in range(m) for j in range(m))
     assert all((g[0]["scores_tg"][i][j] is None) == (j >= i) for i in range(m) for j in range(m))
+    assert all(0 < g[0]["mass"][i][j] < 1 for i in range(m) for j in range(m) if i != j)
     pr = g[0]["pairs"]
     assert pr["n_adj"] == pr["n_gap"] == pr["n_order_free"] == m * (m - 1) and pr["n_tg"] == m * (m - 1) // 2
-    assert pr["n_used"] == m * (m - 1) // 2 and pr["storage_copies_all"] == m - 1
+    assert pr["n_used"] == pr["online_delta_loads_all"] == m * (m - 1) // 2 and pr["storage_copies_all"] == m - 1
+    adj = {"base", "all", "mean", "top1", "top2", "gap", "c_all", "c_mean", "c_top1", "cg_all", "odds",
+           "odds_top2", "odds_same", "oracle1"}
+    tgv = {"base_tg", "all_tg", "mean_tg", "top1_tg", "top2_tg", "odds_tg", "oracle1_tg"}
     for r in g + ea:
         assert set(r["arms"]) == set(E_ARMS)
-        assert {"base", "all", "mean", "top1", "top2", "gap", "c_all", "c_mean", "c_top1", "cg_all", "oracle1",
-                "base_tg", "all_tg", "mean_tg", "top1_tg", "top2_tg", "oracle1_tg"} == set(r["resid"])
+        assert set(r["resid"]) == (adj | tgv if r["part"] == "G" else adj)     # true-gap only on the graph items
+        assert (r["pairs"]["n_tg"] > 0) == (r["part"] == "G")
         mean = lambda v: sum(r["resid"][v]["v"]) / len(r["resid"][v]["v"])
         assert mean("oracle1") <= mean("top1") + 1e-9
+        assert all(a["flops_frac"] == 0 for k, a in r["arms"].items() if k.startswith("add_"))
+        assert r["arms"]["blend15"]["flops_frac"] > 0.1
         print(f"[smoke E] {r['key']}: V residual " + ", ".join(f"{v} {mean(v):.3f}" for v in r["resid"])
               + f"; pairs {r['pairs']['n_used']} = {r['pairs']['x_ctx']:.2f} x ctx")
     assert any("resid" in r for r in eb)
+    # dynamic few-shot: 2 questions x 2 conditions, 8 demos of 64, 28 ordered pairs per assembly
+    assert [(r["cond"], r["i"]) for r in dy] == [("random", 0), ("nearest", 0), ("random", 1), ("nearest", 1)]
+    for r in dy:
+        assert set(r["arms"]) == set(E_ARMS_DYN) and len(set(r["demos"])) == 8 and r["pair_uses"] == 28
+        assert r["n_new_pairs"] + r["n_pair_hits"] == 28 and {"odds", "top1", "base"} <= set(r["resid"])
+    assert dy[0]["n_pair_hits"] == 0 and dy[-1]["store_pairs"] == sum(r["n_new_pairs"] for r in dy)
 
     from kvreuse.analyze import analyze, report
     res = analyze([out])
@@ -113,6 +135,13 @@ def test_smoke_new_experiments_and_resume(tmp_path):
     assert {"content", "raw", "gap_only", "length_baselines"} <= set(gp) and "centred" in gp["content"]
     assert res["E"]["G"]["resid"]["offline"]["pairs_order_free_mean"] == m * (m - 1)
     assert res["E"]["G"]["gold_pair"]["n"] == 1 and res["E"]["A"]["resid"]["n"] == 2 and res["E"]["B2"]["resid"]
+    ge = res["E"]["GATE"]
+    assert ge["n"] == {"dep": 2, "ctrl": 2, "all": 4} and set(ge["verdict"]["odds"]) == {"k", "v"}
+    assert ge["groups"]["dep"]["packed"]["n"] == 1 and "swap_bound" in ge["groups"]["dep"]["fixed"]["v"]["upper"]["ratios"]
+    assert "odds" in res["E"]["G"]["resid_upper"]["variants"] and "ii" in res["E"]["G"]["criteria"]
+    dn = res["E"]["DYN"]
+    assert dn["random"]["n"] == dn["nearest"]["n"] == 2 and dn["random"]["recurrence"]["pair_uses"] == 56
+    assert dn["both"]["recurrence"]["distinct_ordered"] == dy[-1]["store_pairs"]
     assert not res["A"] and not res["B1"] and not res["B2"]   # old experiments untouched by these shards
 
     sizes = {f: os.path.getsize(os.path.join(out, f)) for f in os.listdir(out) if f.endswith(".jsonl")}

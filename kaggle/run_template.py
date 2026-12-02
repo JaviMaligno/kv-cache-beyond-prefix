@@ -8,7 +8,11 @@ experiments on its shard of items, and streams their progress lines.
 Experiments: env KV_EXPS, comma separated, from A,B1,B2 (first run, 2026-12-01) and
 C,D,E (stale-context, layer-split, pairwise-additive). Default: C,D,E.
 Sizes of C/D/E: env KV_N_C1, KV_N_C2, KV_N_C3, KV_C2_MAX_CTX, KV_N_D, KV_N_D_B2,
-KV_N_E_GRAPH, KV_N_E, KV_N_E_B2 (defaults below: C+D+E about 5 GPU-h, see README).
+KV_N_E_GRAPH, KV_N_E, KV_N_E_B2, KV_N_E_GATE, KV_N_E_GATE_PACKED, KV_N_E_DYN (defaults
+below; see README for the GPU estimate of each).
+KV_EXPS=E: worker 0 runs the GATE TEST first (24 triples, about a minute) and prints its
+table before anything else of E; then graph items, A's items, B2 and the dynamic
+few-shot part, sharded over both GPUs.
 Smoke: set env KV_SMOKE=1 or pass --smoke (a handful of items per experiment).
 Resume: shards are appended per finished unit under /kaggle/working/results*/; a rerun
 skips finished units. To resume across kernel versions attach the previous version's
@@ -70,8 +74,11 @@ NEW_SIZES = {
     "--n-d": ("KV_N_D", "100", "2"),
     "--n-d-b2": ("KV_N_D_B2", "100", "5"),
     "--n-e-graph": ("KV_N_E_GRAPH", "120", "3"),
-    "--n-e": ("KV_N_E", "20", "1"),
+    "--n-e": ("KV_N_E", "12", "1"),
     "--n-e-b2": ("KV_N_E_B2", "60", "5"),
+    "--n-e-gate": ("KV_N_E_GATE", "24", "8"),
+    "--n-e-gate-packed": ("KV_N_E_GATE_PACKED", "8", "4"),
+    "--n-e-dyn": ("KV_N_E_DYN", "200", "6"),
 }
 
 

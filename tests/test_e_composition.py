@@ -194,8 +194,9 @@ def test_o5_one_predecessor_is_base_plus_delta(mw):
     assert _max_kv_diff(tg.caches["odds"], full.cache, 0, s3) < 2e-4
     # chunk 3 has two: the weights are below 1, so it differs from the plain sum; top-2 of 2 = all of them
     assert _max_kv_diff(add.caches["odds"], add.caches["all"], s3, E) > 1e-3
-    assert _max_kv_diff(add.caches["odds_top2"], add.caches["odds"], s3, E) < 1e-6
-    assert _max_kv_diff(add.caches["odds_same"], add.caches["odds"], s3, E) > 1e-5   # other layer alignment
+    # (two float32 evaluation orders of the same weights: 1.5e-05 on keys of magnitude ~10)
+    assert _max_kv_diff(add.caches["odds_top2"], add.caches["odds"], s3, E) < 1e-4
+    assert _max_kv_diff(add.caches["odds_same"], add.caches["odds"], s3, E) > 1e-3   # other layer alignment
     L = mw.n_layers
     r = lambda res, v, x: sum(res.resid[v][x]) / L
     assert {"odds", "odds_top2", "odds_same"} <= set(add.resid) and "odds" in tg.resid
@@ -295,12 +296,18 @@ def test_o7_layer0_attention_output_per_head_is_exact(mw):
     est = M.compose_odds(out["0"], [dA, dB], [mA, mB])
     plain = out["0"] + dA + dB
     scale = float(out["AB"].abs().max())
-    e_odds = float((est - out["AB"]).abs().max()) / scale
-    e_plain = float((plain - out["AB"]).abs().max()) / scale
+    # float32 limit, not a property of the formula: a head that puts all but < 1e-4 of its mass on a
+    # predecessor leaves 1 - m with no significant digits (one head of 14 does that on a few tokens here).
+    # Those (head, token) entries are excluded and counted. The arms use the HEAD-MEAN mass, which never
+    # gets there.
+    ok = (mA < 1 - 1e-4) & (mB < 1 - 1e-4)                                      # [H, n]
+    e_odds = float((est - out["AB"]).abs().amax(-1)[ok].max()) / scale
+    e_plain = float((plain - out["AB"]).abs().amax(-1)[ok].max()) / scale
     print(f"\n[O7] layer-0 attention output of D per head, D after A and B at reserved positions: max abs "
           f"error / max abs value: odds-normalised {e_odds:.1e}, plain sum {e_plain:.2e}; mass on A "
-          f"{float(mA.mean()):.3f}, on B {float(mB.mean()):.3f} (head and token mean)")
-    assert e_odds < 1e-4 and e_plain > 100 * e_odds
+          f"{float(mA.mean()):.3f}, on B {float(mB.mean()):.3f} (head and token mean); "
+          f"{int((~ok).sum())} of {ok.numel()} (head, token) entries excluded (mass > 1 - 1e-4)")
+    assert e_odds < 1e-4 and e_plain > 100 * e_odds and float((~ok).float().mean()) < 0.05
 
 
 def test_g1_gate_arms_against_hf_with_position_ids(mw):
@@ -375,7 +382,7 @@ def test_g2_gate_numbers_are_the_norms_they_claim(mw):
     assert up == list(range(round(2 * L / 3), L)) and G.upper_layers(36) == list(range(24, 36))
     agg = lambda d_, k: sum(d_[k][l] for l in up)
     line = lambda d_: ", ".join(f"{k} {(agg(d_, k) / agg(d_, 'base')) ** 0.5:.3f}"
-                                for k in ("sum", "mean", "odds", "pA", "pB", "swap"))
+                                for k in ("sum", "mean", "odds", "pA", "pB", "swap") if k in d_)
     print(f"\n[G2] one triple (P3 after P1, P2), layers {up[0]}-{up[-1]} of {L}, ||error|| / ||F_AB - F_0||: "
           f"K: {line(res['fixed']['k'])} | V: {line(res['fixed']['v'])}; packed positions V: "
           f"{line(res['packed']['v'])}")

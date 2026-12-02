@@ -1,4 +1,5 @@
-"""Items for Experiments C (stale-context reuse) and E's dependency-graph part.
+"""Items for Experiments C (stale-context reuse) and E's dependency-graph, gate-test
+and dynamic few-shot parts.
 
 C items are dicts {prefix, h_old, h_new, chunks, suffix, meta}: the prompt of call 1 is
 [prefix][h_old][chunks][suffix], call 2 swaps in h_new. Passages come from the same
@@ -10,11 +11,13 @@ from __future__ import annotations
 
 import datetime
 import random
+import re
 
-from .data import HOTPOT_REPO, _hub, _para, contains_words, is_yes_no, load_longbench
+from .data import HOTPOT_REPO, _hub, _para, _trec, contains_words, is_yes_no, load_longbench
 from .methods import C2_TAIL, C3_FORMATS, C3_HEAD, C3_NEUTRAL, C3_TAIL, C_HEAD
 from .metrics import normalize_answer
-from .prompts import QA_HEAD, QA_TAIL, Parts, enc, template_halves
+from .prompts import (QA_HEAD, QA_TAIL, TREC_DEMO, TREC_HEAD, TREC_LABELS, TREC_TAIL, Parts, enc,
+                      template_halves)
 
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
           "October", "November", "December"]
@@ -198,3 +201,118 @@ def load_graph(tok, n=200, seed=0, min_paragraphs=6):
         if len(items) >= n:
             break
     return items
+
+
+# ----------------------------------------------------------------------------
+# E, gate test: short triples (A, B, D)
+# ----------------------------------------------------------------------------
+
+def load_gate(tok, n=24, max_tok=150, min_tok=8, seed=0):
+    """``n`` triples, alternating dependent / control, n/2 of each, all after the same
+    instruction prefix (QA_HEAD).
+
+    Dependent: a HotpotQA distractor BRIDGE question whose answer occurs in exactly one
+    of its two supporting paragraphs. D = that answer paragraph; the other supporting
+    paragraph (the bridge) is A for even triples and B for odd ones; the remaining
+    slot is the question's first non-supporting paragraph that fits.
+    Control: the SAME D, with A and B = the distractor paragraphs of the next two
+    accepted questions (never a paragraph of D's own question): unrelated.
+    Every passage has ``min_tok`` to ``max_tok`` tokens. Deterministic; the first
+    triples of a larger ``n`` are the triples of a smaller one."""
+    import pandas as pd
+
+    df = pd.read_parquet(_hub(HOTPOT_REPO, "distractor/validation-00000-of-00001.parquet"))
+    rows = df.to_dict("records")
+    order = list(range(len(rows)))
+    random.Random(f"gate-{seed}").shuffle(order)
+    head, _ = template_halves(tok)
+    prefix = enc(tok, head + QA_HEAD)
+    fits = lambda ids: min_tok <= len(ids) <= max_tok
+    half = n // 2
+    bases = []
+    for i in order:
+        if len(bases) >= half + 2:
+            break
+        r = rows[i]
+        ans = normalize_answer(r["answer"])
+        titles = list(r["context"]["title"])
+        sup = list(dict.fromkeys(r["supporting_facts"]["title"]))
+        if (r["type"] != "bridge" or not ans or ans in ("yes", "no") or len(sup) != 2
+                or not all(t in titles for t in sup) or len(set(titles)) != len(titles)):
+            continue
+        paras = dict(zip(titles, r["context"]["sentences"]))
+        text = {t: _para(t, paras[t]) for t in titles}
+        has = [t for t in sup if contains_words(normalize_answer(text[t]), ans)]
+        if len(has) != 1:
+            continue
+        d_t = has[0]
+        br_t = [t for t in sup if t != d_t][0]
+        ids = {t: enc(tok, text[t]) for t in titles}
+        dis = [t for t in titles if t not in sup and fits(ids[t])]
+        if not (fits(ids[d_t]) and fits(ids[br_t]) and dis):
+            continue
+        if any(set(titles) & set(b["titles_all"]) for b in bases):   # donors must be unrelated
+            continue
+        bases.append({"id": r["id"], "question": r["question"], "answer": r["answer"], "titles_all": titles,
+                      "D": (d_t, ids[d_t]), "bridge": (br_t, ids[br_t]), "distractor": (dis[0], ids[dis[0]])})
+    assert len(bases) == half + 2, "not enough short bridge questions"
+    out = []
+    for t in range(half):
+        b = bases[t]
+        slot = "A" if t % 2 == 0 else "B"
+        first, second = (b["bridge"], b["distractor"]) if slot == "A" else (b["distractor"], b["bridge"])
+        common = {"id": b["id"], "prefix": prefix, "D": b["D"][1], "question": b["question"],
+                  "answer": b["answer"], "bridge_title": b["bridge"][0], "context_titles": b["titles_all"]}
+        out.append({"key": f"GATE/dep/{b['id']}", "kind": "dep", **common, "A": first[1], "B": second[1],
+                    "bridge_slot": slot, "titles": {"A": first[0], "B": second[0], "D": b["D"][0]}})
+        ua, ub = bases[t + 1]["distractor"], bases[t + 2]["distractor"]
+        out.append({"key": f"GATE/ctrl/{b['id']}", "kind": "ctrl", **common, "A": ua[1], "B": ub[1],
+                    "bridge_slot": None, "titles": {"A": ua[0], "B": ub[0], "D": b["D"][0]}})
+    return out
+
+
+# ----------------------------------------------------------------------------
+# E, dynamic few-shot: a demo pool and one assembly of k demos per test question
+# ----------------------------------------------------------------------------
+
+def jaccard(a: str, b: str) -> float:
+    """Cheap lexical similarity: Jaccard of the lower-cased word sets."""
+    wa, wb = set(re.findall(r"[a-z0-9]+", a.lower())), set(re.findall(r"[a-z0-9]+", b.lower()))
+    return len(wa & wb) / max(1, len(wa | wb))
+
+
+def load_dyn(tok, n_pool=64, n_test=200, k=8, seed=0, demo_seed=1234, test_seed=4321):
+    """Pool: ``n_pool`` TREC train demos, class-balanced round-robin in B2's sampling
+    order (so the pool starts with B2's demo sets). Tests: the first ``n_test`` of B2's
+    300 test questions (indices pair with B2). Each test carries two assemblies of
+    ``k`` pool indices, in prompt order:
+    ``random``   a fixed-seed random subset, in sampled order;
+    ``nearest``  the k demos with the largest ``jaccard`` to the question, the most
+                 similar LAST (next to the question); ties go to the lower pool index.
+    Returns (pool, prefix, tests)."""
+    train, test = _trec("train"), _trec("test")
+    labels = list(TREC_LABELS)
+    rng = random.Random(demo_seed)
+    by = {c: [r for r in train if r["label_coarse_original"] == c] for c in labels}
+    for c in labels:
+        rng.shuffle(by[c])
+    demos, ptr = [], {c: 0 for c in labels}
+    while len(demos) < n_pool:
+        for c in labels:
+            if len(demos) < n_pool:
+                demos.append(by[c][ptr[c]])
+                ptr[c] += 1
+    pool = [{"id": j, "text": x["text"].strip(), "label": TREC_LABELS[x["label_coarse_original"]],
+             "tokens": enc(tok, TREC_DEMO.format(q=x["text"].strip(), a=TREC_LABELS[x["label_coarse_original"]]))}
+            for j, x in enumerate(demos)]
+    head, tail = template_halves(tok)
+    prefix = enc(tok, head + TREC_HEAD)
+    tests = []
+    for i, t in enumerate(random.Random(test_seed).sample(test, 300)[:n_test]):
+        text = t["text"].strip()
+        sim = [jaccard(text, p["text"]) for p in pool]
+        near = sorted(range(n_pool), key=lambda j: (-sim[j], j))[:k][::-1]
+        tests.append({"i": i, "text": text, "label": TREC_LABELS[t["label_coarse_original"]],
+                      "suffix": enc(tok, TREC_TAIL.format(q=text) + tail),
+                      "random": random.Random(f"dyn-{seed}-{i}").sample(range(n_pool), k), "nearest": near})
+    return pool, prefix, tests
