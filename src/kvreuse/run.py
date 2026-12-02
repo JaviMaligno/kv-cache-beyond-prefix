@@ -1,4 +1,5 @@
-"""Experiment runner (A, B1, B2), resumable, sharded across workers.
+"""Experiment runner (A, B1, B2 here; C, D, E in ``run_new``), resumable, sharded
+across workers.
 
     python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
         --dtype float32 --n-a 3 --n-b1 3 --n-b2 3 --max-ctx 1500 --out results/smoke
@@ -224,6 +225,16 @@ def main(argv=None):
     ap.add_argument("--max-ctx", type=int, default=6000)
     ap.add_argument("--max-new", type=int, default=32, help="A and B1")
     ap.add_argument("--b2-max-new", type=int, default=6, help="B2 (decoding also stops at a newline)")
+    # Experiments C, D, E (run_new.py). 0 skips a part.
+    ap.add_argument("--n-c1", type=int, default=100, help="C1 items per LongBench dataset")
+    ap.add_argument("--n-c2", type=int, default=200, help="C2 leak-test items (hotpotqa passages)")
+    ap.add_argument("--n-c3", type=int, default=100, help="C3 instruction-edit items (2wikimqa passages)")
+    ap.add_argument("--c2-max-ctx", type=int, default=2000, help="passage token cap in C2/C3")
+    ap.add_argument("--n-d", type=int, default=100, help="D items per LongBench dataset")
+    ap.add_argument("--n-d-b2", type=int, default=150, help="D test questions per TREC config")
+    ap.add_argument("--n-e-graph", type=int, default=150, help="E HotpotQA-distractor items")
+    ap.add_argument("--n-e", type=int, default=25, help="E items per LongBench dataset")
+    ap.add_argument("--n-e-b2", type=int, default=100, help="E test questions per TREC config")
     ap.add_argument("--out", default="results/run")
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--nshards", type=int, default=1)
@@ -243,7 +254,12 @@ def main(argv=None):
     for exp in args.exp.split(","):
         path = os.path.join(args.out, f"{exp}_shard{args.shard}of{args.nshards}.jsonl")
         te = time.time()
-        {"A": run_a, "B1": run_b1, "B2": run_b2}[exp](mw, args, path, tag)
+        if exp in ("C", "D", "E"):
+            from . import run_new
+            fn = {"C": run_new.run_c, "D": run_new.run_d, "E": run_new.run_e}[exp]
+        else:
+            fn = {"A": run_a, "B1": run_b1, "B2": run_b2}[exp]
+        fn(mw, args, path, tag)
         print(f"[{tag}] {exp} finished in {(time.time() - te) / 60:.1f} min", flush=True)
     print(f"[{tag}] all done in {(time.time() - t0) / 60:.1f} min", flush=True)
 

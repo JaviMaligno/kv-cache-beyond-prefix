@@ -1,0 +1,259 @@
+"""Runners for Experiments C, D, E (dispatched from ``kvreuse.run``).
+
+Shards: ``<out>/{C,D,E}_shard<g>of<n>.jsonl``, one line per finished unit, resumable.
+Each line has ``exp`` (C/D/E) and ``part``:
+
+C   C1 unrelated header edit, C2 leak test, C3 instruction edit (unit = one item)
+D   A  = A's LongBench items, B2 = TREC few-shot (unit = (k, seed, arm))
+E   G  = HotpotQA distractor (dependency graph + F1), A = A's items, B2 = TREC few-shot
+"""
+
+from __future__ import annotations
+
+import time
+
+from . import arms as A
+from . import methods as M
+from .core import kv_cos_distance
+from .data import load_b2, load_longbench
+from .data_new import load_c1, load_c2, load_c3, load_graph
+from .metrics import best_em, best_f1, parse_trec
+from .prompts import TREC_LABELS
+from .run import Progress, _append, _done_keys, _free, _shard
+
+C_ARMS = {"C1": ["full", "stale", "stale_blend5", "rerot", "old"],
+          "C2": ["full", "stale", "stale_blend5", "old"],
+          "C3": ["full", "stale", "stale_blend5", "old"]}
+E_ARMS = ["full", "shared", "add_all", "add_mean", "add_top1", "add_top2", "add_all_tg"]
+
+
+def d_arms(n_layers: int, qa: bool = True):
+    ks = M.split_layers(n_layers)
+    k12 = max(1, round(n_layers / 3))
+    return (["full", "rerot", "shared", "blend15"] if qa else ["full", "shared"]) + \
+        [f"split{k}" for k in ks] + [f"split{k12}b15"]
+
+
+# ----------------------------------------------------------------------------
+# C
+# ----------------------------------------------------------------------------
+
+def run_c(mw, args, path, tag):
+    tok = mw.tokenizer
+    units = []
+    if args.n_c1 > 0:
+        units += [("C1", it) for it in load_c1(tok, n_per=args.n_c1, max_ctx=args.max_ctx)]
+    if args.n_c2 > 0:
+        units += [("C2", it) for it in load_c2(tok, n=args.n_c2, max_ctx=args.c2_max_ctx)]
+    if args.n_c3 > 0:
+        units += [("C3", it) for it in load_c3(tok, n=args.n_c3, max_ctx=args.c2_max_ctx)]
+    units = _shard(units, args.shard, args.nshards)
+    key = lambda part, it: f"{part}/{it['meta']['dataset']}/{it['meta']['id']}"
+    done = _done_keys(path)
+    todo = [(p, it) for p, it in units if key(p, it) not in done]
+    prog = Progress(f"C {tag}", len(units), len(units) - len(todo))
+    for part, it in todo:
+        m = it["meta"]
+        t0 = time.time()
+        res, info = M.run_stale_item(mw, it["prefix"], it["h_old"], it["h_new"], it["chunks"], it["suffix"],
+                                     arms=C_ARMS[part], max_new=args.max_new)
+        for rec in res.values():
+            if part == "C1":
+                rec["f1"] = best_f1(rec["pred"], m["answers"])
+                rec["em"] = best_em(rec["pred"], m["answers"])
+            elif part == "C2":
+                rec["label"] = M.leak_label(rec["pred"], m["value_new"], m["value_old"])
+            else:
+                rec["format"] = M.format_class(rec["pred"], m["family"])
+                rec["label"] = M.follows(rec["pred"], m["family"], m["class_new"], m["class_old"])
+                rec["n_words"] = len(rec["pred"].split())
+                rec["f1"] = best_f1(rec["pred"], m["answers"])
+        _append(path, {"key": key(part, it), "exp": "C", "part": part, **m, **info,
+                       "prefix_tokens": len(it["prefix"]), "chunk_tokens": [len(c) for c in it["chunks"]],
+                       "suffix_tokens": len(it["suffix"]), "wall_s": time.time() - t0, "arms": res})
+        _free(mw)
+        s, f = res["stale"], res["full"]
+        last = (f"F1 full {f['f1']:.2f} stale {s['f1']:.2f}" if part == "C1"
+                else f"full={f['label']} stale={s['label']}")
+        prog.tick(extra=f"| {part} ctx {info['passage_tokens']} tok shift {info['shift']:+d}, {last}, "
+                        f"KL {s['kl_full']:.4f} same_text {int(s['same_text'])}")
+
+
+# ----------------------------------------------------------------------------
+# Builders for D and E: build(arm, full_ctx) -> Ctx, finish() -> per-prompt extras
+# ----------------------------------------------------------------------------
+
+def d_builder(mw, parts):
+    enc = A.Encodings(mw, parts)
+    state = {}
+
+    def build(arm, full_ctx):
+        sp = M.parse_split(arm)
+        if sp is None and arm != "shared":
+            return A.prepare_context(mw, parts, enc, arm)
+        if "store" not in state:  # one offline pass: shared K/V + hidden states at every k
+            state["store"] = M.SplitStore(mw, parts, enc, M.split_layers(mw.n_layers))
+        if sp is None:
+            return A.prepare_context(mw, parts, enc, arm)
+        return M.prepare_split(mw, parts, enc, state["store"], sp[0], blend_ratio=sp[1])
+
+    return build, lambda: {"offline_s": dict(enc.t)}
+
+
+def e_builder(mw, parts, matrix=False):
+    enc = A.Encodings(mw, parts)
+    state = {}
+
+    def build(arm, full_ctx):
+        if not arm.startswith("add_"):
+            return A.prepare_context(mw, parts, enc, arm)
+        if "adj" not in state:
+            state["adj"] = M.additive_kv(mw, parts, enc, true_cache=full_ctx.cache, gap="adj", matrix=matrix,
+                                         variants=("base", "all", "mean", "top1", "top2"))
+            state["tg"] = M.additive_kv(mw, parts, enc, true_cache=full_ctx.cache, gap="true",
+                                        variants=("base", "all"))
+            state["adj"].caches.pop("base")  # only its residual is used (the arm is `shared`)
+            state["tg"].caches.pop("base")
+        src, v = ("tg", "all") if arm == "add_all_tg" else ("adj", arm.removeprefix("add_"))
+        return A.Ctx(state[src].caches.pop(v), 0.0, 0, 0.0, [])
+
+    def finish():
+        if "adj" not in state:
+            return {"offline_s": dict(enc.t)}
+        adj, tg = state["adj"], state["tg"]
+        n_ctx = parts.ctx_end - len(parts.prefix)
+        resid = {k: v for k, v in adj.resid.items()}
+        resid.update({f"{k}_tg": v for k, v in tg.resid.items() if k in ("base", "all")})
+        return {"offline_s": dict(enc.t), "resid": A._r(resid), "scores": A._r(adj.scores), "top": adj.top,
+                "pairs": {"n_adj": adj.n_pairs, "tokens_adj": adj.pair_tokens, "t_adj": adj.t_pairs,
+                          "n_tg": tg.n_pairs, "tokens_tg": tg.pair_tokens + tg.base_tokens, "t_tg": tg.t_pairs,
+                          "ctx_tokens": n_ctx, "matrix": matrix,
+                          # pairs the sums actually use (j < i), in units of one full context encode
+                          "n_used": len(parts.chunks) * (len(parts.chunks) - 1) // 2,
+                          "tokens_used": sum(i * len(c) for i, c in enumerate(parts.chunks)),
+                          "x_ctx": sum(i * len(c) for i, c in enumerate(parts.chunks)) / max(1, n_ctx)}}
+
+    return build, finish
+
+
+# ----------------------------------------------------------------------------
+# Generic parts: QA items (like A) and TREC few-shot units (like B2)
+# ----------------------------------------------------------------------------
+
+def _qa_part(mw, args, path, tag, exp, part, items, arms, builder):
+    items = _shard(items, args.shard, args.nshards)
+    key = lambda p: f"{part}/{p.meta['dataset']}/{p.meta['id']}"
+    done = _done_keys(path)
+    todo = [p for p in items if key(p) not in done]
+    prog = Progress(f"{exp}/{part} {tag}", len(items), len(items) - len(todo))
+    show = [a for a in arms if a not in ("full", "rerot", "blend15")][:3]
+    for parts in todo:
+        m = parts.meta
+        t0 = time.time()
+        build, finish = builder(mw, parts)
+        res, _ = M.run_arms(mw, parts, arms, build, max_new=args.max_new)
+        for rec in res.values():
+            rec["f1"] = best_f1(rec["pred"], m["answers"])
+            rec["em"] = best_em(rec["pred"], m["answers"])
+        _append(path, {"key": key(parts), "exp": exp, "part": part, **m, "prefix_tokens": len(parts.prefix),
+                       "chunk_tokens": [len(c) for c in parts.chunks], "suffix_tokens": len(parts.suffix),
+                       **finish(), "wall_s": time.time() - t0, "arms": res})
+        del build, finish
+        _free(mw)
+        prog.tick(extra=f"| last ctx {m['ctx_tokens']} tok, F1 full {res['full']['f1']:.2f} "
+                        + " ".join(f"{a} {res[a]['f1']:.2f}" for a in show))
+
+
+def _b2_part(mw, args, path, tag, exp, arms, builder, n_test):
+    """Same protocol as ``run.run_b2`` (context cache built once per (k, seed, arm),
+    newline stop, strict/lenient scoring, ``full`` always recomputed as the paired
+    reference), with a custom context builder. Test items are the FIRST ``n_test`` of
+    B2's 300, so item indices pair with the B2 results."""
+    configs, tests = load_b2(mw.tokenizer, n_test=300, ks=args.b2_k, seeds=args.b2_seeds)
+    tests = tests[:n_test]
+    configs = _shard(configs, args.shard, args.nshards)
+    done = _done_keys(path)
+    ukey = lambda c, arm: f"B2/k{c['k']}_s{c['seed']}_{arm}"
+    units = [(c, arm) for c in configs for arm in arms]
+    todo_units = [(c, arm) for c, arm in units if ukey(c, arm) not in done]
+    prog = Progress(f"{exp}/B2 {tag}", len(units) * len(tests), (len(units) - len(todo_units)) * len(tests),
+                    unit="question", every_n=50)
+    labels = list(TREC_LABELS.values())
+    by_cfg = {}
+    for c, arm in todo_units:
+        by_cfg.setdefault((c["k"], c["seed"]), (c, []))[1].append(arm)
+    for (k, seed), (c, todo) in by_cfg.items():
+        parts = c["parts"]
+        E, P = parts.ctx_end, len(parts.prefix)
+        spans = [(s, s + len(x)) for s, x in zip(parts.starts, parts.chunks)]
+        build, finish = builder(mw, parts)
+        full_ctx = build("full", None)
+        refs = {}
+        for arm in ["full"] + [a for a in arms if a != "full"]:
+            if arm not in todo and arm != "full":
+                continue
+            ctx = full_ctx if arm == "full" else build(arm, full_ctx)
+            kd, vd = kv_cos_distance(ctx.cache, full_ctx.cache, P, E)
+            recs, tq = [], 0.0
+            n_strict = n_len = n_wf = n_nonfinite = 0
+            for t in tests:
+                a = A.answer(mw, ctx.cache, E, t["suffix"], spans, max_new=args.b2_max_new,
+                             pos_offset=ctx.q_pos_offset, ref=refs.get(t["i"]), stop_newline=True,
+                             keep_logits=(arm == "full"))
+                if arm == "full":
+                    refs[t["i"]] = a.pop("_ref")
+                pr = parse_trec(a["pred"], labels)
+                ok_s, ok_l = pr["strict"] == t["label"], pr["lenient"] == t["label"]
+                n_strict += ok_s
+                n_len += ok_l
+                n_wf += pr["well_formed"]
+                n_nonfinite += a["nonfinite"]
+                tq += a["t_q"]
+                recs.append({"i": t["i"], "label": t["label"], "raw": a["pred"], "pred": pr["strict"],
+                             "pred_lenient": pr["lenient"], "well_formed": pr["well_formed"],
+                             "correct": ok_s, "correct_lenient": ok_l, "n_gen": a["n_gen"],
+                             "nonfinite": a["nonfinite"], "kl_full": A._r(a["kl_full"]),
+                             "lp_full_top1": A._r(a["lp_full_top1"]), "top1_agree": a["top1_agree"],
+                             "same_text": a["same_text"], "tf_lp_full": A._r(a["tf_lp_full"])})
+                if arm in todo:
+                    prog.tick(extra=f"| k={k} seed={seed} {arm}")
+            if arm not in todo:  # full recomputed only as the reference on resume
+                continue
+            n = len(tests)
+            rec = {"key": ukey(c, arm), "exp": exp, "part": "B2", "k": k, "seed": seed, "arm": arm,
+                   "accuracy": n_strict / n, "accuracy_lenient": n_len / n, "well_formed_rate": n_wf / n,
+                   "n_nonfinite": n_nonfinite, "n": n, "ctx_tokens": E - P, "prefix_tokens": P,
+                   "frac_recomputed": ctx.n_recomputed / (E - P), "flops_frac": ctx.flops_frac,
+                   "t_ctx": ctx.t_ctx, "t_q_mean": tq / n, "kdist": A._r(kd), "vdist": A._r(vd),
+                   **finish(), "items": recs}
+            _append(path, rec)
+            print(f"[{exp}/B2 {tag}] k={k} seed={seed} {arm}: accuracy strict {rec['accuracy']:.3f} "
+                  f"lenient {rec['accuracy_lenient']:.3f} well-formed {rec['well_formed_rate']:.2f} "
+                  f"flops {rec['flops_frac']:.2f}", flush=True)
+            if arm != "full":
+                del ctx
+            _free(mw)
+        del full_ctx, build, finish, refs
+        _free(mw)
+
+
+# ----------------------------------------------------------------------------
+
+def run_d(mw, args, path, tag):
+    if args.n_d > 0:
+        items = load_longbench(mw.tokenizer, n_per=args.n_d, max_ctx_tokens=args.max_ctx)
+        _qa_part(mw, args, path, tag, "D", "A", items, d_arms(mw.n_layers), d_builder)
+    if args.n_d_b2 > 0:
+        _b2_part(mw, args, path, tag, "D", d_arms(mw.n_layers, qa=False), d_builder, args.n_d_b2)
+
+
+def run_e(mw, args, path, tag):
+    if args.n_e_graph > 0:
+        items = load_graph(mw.tokenizer, n=args.n_e_graph)
+        _qa_part(mw, args, path, tag, "E", "G", items, E_ARMS,
+                 lambda mw_, parts: e_builder(mw_, parts, matrix=True))
+    if args.n_e > 0:
+        items = load_longbench(mw.tokenizer, n_per=args.n_e, max_ctx_tokens=args.max_ctx)
+        _qa_part(mw, args, path, tag, "E", "A", items, E_ARMS, e_builder)
+    if args.n_e_b2 > 0:
+        _b2_part(mw, args, path, tag, "E", E_ARMS, e_builder, args.n_e_b2)

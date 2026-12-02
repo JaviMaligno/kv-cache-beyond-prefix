@@ -2,10 +2,14 @@
 from run_template.py + src/kvreuse; edit those, not run.py.
 
 Orchestrator (default): installs pinned transformers, downloads model + data once,
-spawns one worker per GPU (CUDA_VISIBLE_DEVICES=g), each running all experiments on
-its shard of items, and streams their progress lines.
+spawns one worker per GPU (CUDA_VISIBLE_DEVICES=g), each running the selected
+experiments on its shard of items, and streams their progress lines.
 
-Smoke: set env KV_SMOKE=1 or pass --smoke (about 5 items per experiment).
+Experiments: env KV_EXPS, comma separated, from A,B1,B2 (first run, 2026-12-01) and
+C,D,E (stale-context, layer-split, pairwise-additive). Default: C,D,E.
+Sizes of C/D/E: env KV_N_C1, KV_N_C2, KV_N_C3, KV_C2_MAX_CTX, KV_N_D, KV_N_D_B2,
+KV_N_E_GRAPH, KV_N_E, KV_N_E_B2 (defaults below keep C+D+E near 4 GPU-h).
+Smoke: set env KV_SMOKE=1 or pass --smoke (a handful of items per experiment).
 Resume: shards are appended per finished unit under /kaggle/working/results*/; a rerun
 skips finished units. To resume across kernel versions attach the previous version's
 output as an input: any results*/*.jsonl found under /kaggle/input is copied first.
@@ -27,6 +31,7 @@ TRANSFORMERS_PIN = "transformers==4.57.6"
 SMOKE = os.environ.get("KV_SMOKE", "0") == "1" or "--smoke" in sys.argv
 DEVICE = os.environ.get("KV_DEVICE", "cuda")  # cpu only for local dry runs of this script
 MAX_CTX = os.environ.get("KV_MAX_CTX", "6000")
+EXPS = os.environ.get("KV_EXPS", "C,D,E")
 
 
 def install_pkg():
@@ -55,17 +60,35 @@ def out_dir():
     return os.path.join(WORK, "results_smoke" if SMOKE else "results")
 
 
+# flag: (env override, full-run default, smoke value). C1/D/E counts are PER LongBench
+# dataset (hotpotqa and 2wikimqa); B2-style counts are test questions per (k, seed).
+NEW_SIZES = {
+    "--n-c1": ("KV_N_C1", "100", "2"),
+    "--n-c2": ("KV_N_C2", "200", "6"),
+    "--n-c3": ("KV_N_C3", "100", "4"),
+    "--c2-max-ctx": ("KV_C2_MAX_CTX", "2000", "2000"),
+    "--n-d": ("KV_N_D", "100", "2"),
+    "--n-d-b2": ("KV_N_D_B2", "150", "5"),
+    "--n-e-graph": ("KV_N_E_GRAPH", "150", "3"),
+    "--n-e": ("KV_N_E", "25", "1"),
+    "--n-e-b2": ("KV_N_E_B2", "100", "5"),
+}
+
+
 def exp_args():
+    new = []
+    for flag, (env, full, smoke) in NEW_SIZES.items():
+        new += [flag, os.environ.get(env, smoke if SMOKE else full)]
     if SMOKE:
-        return ["--n-a", "3", "--n-b1", "5", "--n-b2", "5", "--b2-seeds", "0"]
-    return ["--n-a", "200", "--n-b1", "200", "--n-b2", "300", "--b2-seeds", "0,1,2"]
+        return ["--n-a", "3", "--n-b1", "5", "--n-b2", "5", "--b2-seeds", "0"] + new
+    return ["--n-a", "200", "--n-b1", "200", "--n-b2", "300", "--b2-seeds", "0,1,2"] + new
 
 
 def worker(g, n):
     install_pkg()
     from kvreuse.run import main as run_main
 
-    run_main(["--exp", os.environ.get("KV_EXPS", "A,B1,B2"), "--model", MODEL, "--device", DEVICE,
+    run_main(["--exp", EXPS, "--model", MODEL, "--device", DEVICE,
               "--dtype", "float16" if DEVICE == "cuda" else "float32", "--max-ctx", MAX_CTX, "--out", out_dir(),
               "--shard", str(g), "--nshards", str(n)] + exp_args())
 
@@ -94,6 +117,15 @@ def _pump(proc, g, logf):
 def summarize():
     """Pre-registered paired analysis (kvreuse.analyze) + a non-finite count."""
     import json
+
+    def count(r):
+        """Answers with a non-finite logit, whatever the experiment's record layout."""
+        if "items" in r:  # B2-style unit (also D/B2, E/B2)
+            return int(r.get("n_nonfinite", 0))
+        if "conditions" in r:  # B1
+            return sum(bool(a.get("nonfinite")) for c in r["conditions"].values() for a in c["arms"].values())
+        return sum(bool(a.get("nonfinite")) for a in r.get("arms", {}).values())
+
     nonfinite = 0
     for f in sorted(glob.glob(os.path.join(out_dir(), "*.jsonl"))):
         for line in open(f):
@@ -101,12 +133,7 @@ def summarize():
                 r = json.loads(line)
             except Exception:
                 continue
-            if r["exp"] == "A":
-                nonfinite += sum(bool(a.get("nonfinite")) for a in r["arms"].values())
-            elif r["exp"] == "B1":
-                nonfinite += sum(bool(a.get("nonfinite")) for c in r["conditions"].values() for a in c["arms"].values())
-            elif r["exp"] == "B2":
-                nonfinite += int(r.get("n_nonfinite", 0))
+            nonfinite += count(r)
     try:
         from kvreuse.analyze import analyze, report
         res = analyze([out_dir()])
@@ -128,7 +155,7 @@ def main():
     install_pkg()
     import torch
     n = max(1, torch.cuda.device_count())
-    print(f"[main] smoke={SMOKE} model={MODEL} gpus={n} "
+    print(f"[main] smoke={SMOKE} exps={EXPS} args={exp_args()} model={MODEL} gpus={n} "
           f"{[torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]} torch={torch.__version__}",
           flush=True)
     from huggingface_hub import snapshot_download
