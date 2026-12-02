@@ -261,6 +261,9 @@ def forward_tokens(
     want_logits: bool = True,
     all_logits: bool = False,
     force_mask: bool = False,
+    h_in: Optional[torch.Tensor] = None,
+    layer_start: int = 0,
+    capture: Optional[dict] = None,
 ):
     """Run the decoder for the query rows ``ids`` placed at cache ``slots``.
 
@@ -271,6 +274,13 @@ def forward_tokens(
     logits of every row, shape [nq, V]. ``force_mask=True`` uses the explicit-mask
     SDPA path even for a pure causal prefill, so ``full`` is timed on the same kernel
     path as every other arm (``t_rel`` comparability).
+
+    Layer-split reuse (Experiment D): ``capture`` is a dict whose keys are layer
+    indices; it is filled with the hidden states ENTERING that layer, shape [nq, D]
+    (key 0 = the token embeddings). ``h_in`` ([nq, D]) with ``layer_start=k`` re-enters
+    the stack at layer k from stored hidden states: layers < k are skipped (their
+    cached K/V are left untouched) and layers k.. run normally, overwriting the rows'
+    K/V there. ``h_in`` from layer 0 with ``layer_start=0`` is a normal forward.
     """
     m = mw.model
     slots = slots.to(mw.device).long()
@@ -286,7 +296,12 @@ def forward_tokens(
     cache.ensure(T)
     n_rep = mw.n_heads // mw.n_kv_heads
 
-    h = m.model.embed_tokens(ids)[None]  # [1, nq, D]
+    if h_in is None:
+        assert layer_start == 0, "layer_start > 0 needs the hidden states entering that layer"
+        h = m.model.embed_tokens(ids)[None]  # [1, nq, D]
+    else:
+        assert h_in.shape[0] == nq
+        h = h_in.to(device=mw.device, dtype=mw.dtype)[None]
     cos, sin = mw.rotary(h, (slots + pos_offset)[None])
     key_slots = torch.arange(T, device=mw.device)
     pure_causal = bool(nq == T and cache.length == 0) and not force_mask
@@ -297,6 +312,10 @@ def forward_tokens(
         srows = stats.rows.to(mw.device)
 
     for li, layer in enumerate(m.model.layers):
+        if capture is not None and li in capture:
+            capture[li] = h[0].clone()
+        if li < layer_start:
+            continue
         attn = layer.self_attn
         x = layer.input_layernorm(h)
         q = attn.q_proj(x).view(1, -1, mw.n_heads, mw.head_dim).transpose(1, 2)
