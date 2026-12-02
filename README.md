@@ -404,7 +404,7 @@ took 19 min per GPU for 5400 questions). The CPU machine was loaded during the s
 
 ```bash
 uv sync
-uv run pytest -s tests/                      # validation + both end-to-end smokes (~25 min on CPU)
+uv run pytest -s tests/                      # validation + both end-to-end smokes (25-40 min on CPU)
 KVREUSE_SKIP_SMOKE=1 uv run pytest -s tests/ # validation only: V0-V5, T1-T5, C1-C3, D1-D5, E1-E5 (~5 min)
 
 # local run (CPU, small model, short contexts)
