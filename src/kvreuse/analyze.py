@@ -39,7 +39,9 @@ E(b) below was rewritten (the symmetric score was confounded by passage length a
 length baseline pointed the wrong way), E gained a gap-only control and true-gap
 mean/top1, D's equal-cost contrast got a token-dial arm on the same base and became
 the single primary contrast, C3 is read per direction against a neutral-header
-control, and C2's name family gained a lenient token-level label.
+control, and C2's name family gained a lenient token-level label. A SECOND AMENDMENT of the
+same day, for E only and after that smoke had shown the plain sum of deltas failing,
+is at the end of this docstring.
 
 C1 (stale-context reuse, unrelated header edit; per dataset and pooled; PRIMARY subset
   as in A): for stale, stale_blend5, rerot and old, each vs full on the same item:
@@ -121,6 +123,138 @@ E (pairwise-additive deltas): (a) additivity residual = relative squared error o
   m(m-1), and the storage of that store in copies of the base K/V per passage (m-1
   for all deltas; top-k keeps k but every pair is still encoded to rank them); the
   content score needs one gap-only encode per pair on top.
+
+SECOND AMENDMENT of 2026-12-02, Experiment E only (C and D are not touched; their
+Kaggle run from commit 4d405f9 was in progress when this was written).
+
+Status, stated honestly. This amendment FOLLOWS the 0.5B CPU smoke of E
+(kaggle_work/results_smoke: 3 graph items, 2 of A's items, TREC), in which the
+hypothesis as registered above FAILED: the plain sum of deltas (``all``) had a value
+residual of 0.90 against 0.099 for the base alone, while the mean delta and a single
+delta got about 3x closer than the base (0.031, 0.035). What follows is therefore a
+second attempt, designed after seeing that failure on the small model. It is still
+before any run of E on the 3B model, and before ANY run of the new arms, of the gate
+test or of the dynamic few-shot part on any model: their exactness tests were written
+and committed first (tests/test_e_composition.py, not run: the code did not exist),
+then this text, then the code.
+
+Why the sum fails (a co-researcher's critique, codex-ideas/IDEAS.md): softmax
+normalisation. Each source changes the denominator for the others. One head, D reads
+0 alone, 1/2 with A, 1/2 with B, 2/3 with both; the sum of the two deltas predicts 1.
+
+E0, GATE TEST (their proposal; runs first, costs minutes). 24 short triples (A, B, D)
+  from HotpotQA distractor bridge questions, one instruction prefix: 12 dependent (D =
+  the supporting paragraph that holds the answer; the other supporting paragraph is A
+  in half of them and B in the other half; the remaining slot is a distractor of the
+  same question) and 12 unrelated controls (the SAME 12 D, with A and B taken from
+  other questions). Passages of 8-150 tokens. Five forward passes per triple with
+  RESERVED positions (A at P.., B after A, D after both, in every arm): D, A+D, B+D,
+  A+B+D, and B+A+D (A and B swapped, D where it was). An absent passage is not in the
+  cache at all, so it is in no numerator and no denominator. Keys are compared in D's
+  local RoPE frame. Per layer, separately for K and V, over D's rows:
+    I = F_AB - F_A - F_B + F_0     the error of the pairwise sum under these
+                                   interventions, exactly
+  Reported: ||I|| / ||F_AB - F_0||, as the root of (sum over triples of squared
+  Frobenius norms), with a paired bootstrap CI over triples (numerator and
+  denominator resampled together), and the ABSOLUTE denominator next to it (RMS over
+  triples of ||F_AB - F_0||, and that norm relative to ||F_AB||; near-zero base error
+  on the controls makes their ratio unstable, so it is read with that number).
+  Layers round(2L/3)..L-1 individually (24-35 of 36 on the 3B model, 16-23 of 24 on
+  0.5B) and aggregated ("upper"); all layers aggregated. Same statistic for: the mean
+  delta, the odds-normalised sum (below), the best SINGLE parent chosen with the truth
+  (oracle; chosen per triple by the value error summed over layers), and
+  ||F_AB - F_BA|| / 2 = a lower bound on the worse of the two orders' errors for ANY
+  estimator that returns the same estimate for both orders (triangle inequality);
+  next to it the worse-order error of the sum and of the odds sum. Dependent and
+  control triples separately. A smaller set (the first 8 triples: 4 + 4) is repeated
+  with naturally PACKED positions (D alone right after the prefix, A+D, B+D each
+  packed: the positions a pair store would really hold): the same ratios, plus the
+  placement terms ||F_x(packed) - F_x(reserved)|| for x = 0, A, B.
+  Reading, fixed now: if the sum does not improve on the base on the dependent
+  triples in the upper layers (CI of the ratio not entirely below 1), the gate fails
+  for the sum, as their text says. Given the smoke, that is the expected outcome. The
+  same rule is then applied to the odds-normalised sum; if it fails too, pairwise
+  composition is not pursued beyond reporting. If the swap bound is at least half the
+  base error (ratio >= 0.5), no commutative estimator can rescue both orders and that
+  is reported as the ceiling.
+
+NEW ARM ``add_odds``, the odds-normalised sum. In the pair encode [prefix][j][i] the
+  attention mass m_j that each token of i puts on j's span is recorded per layer
+  (mean over heads; a forward hook on q_proj, core.py is unchanged). Odds
+  o_j = m_j / (1 - m_j). For predecessors S: w_j = [o_j / (1 + sum_{l in S} o_l)] / m_j
+  = 1 / ((1 - m_j)(1 + sum o_l)), which is finite at m_j = 0; m is clamped at 1 - 1e-6.
+  Assembled K/V = base + sum_j w_j * d_raw(i|j), per token and per layer. With one
+  predecessor w = 1. For a single attention with fixed queries, keys and values this is
+  exact for any number of sources (test O2; on the real model, per head, at layer 0:
+  test O7). It is NOT exact for the model: masses are averaged over heads, later
+  layers compound, and in the full prompt later passages have read earlier ones.
+  A choice made by the implementer, before any result: the K/V of layer l are produced
+  by the attention of layers BELOW l, so layer l is weighted with the mean mass over
+  layers 0..l-1 (layer 0 has no delta). The literal same-layer reading (layer l's own
+  mass) is kept as a residual-only diagnostic, ``odds_same``; it does not answer.
+  ``add_odds_top2``: the two predecessors with the largest mean mass (hence odds),
+  weights normalised within those two. Both need NO gap-only control encode.
+  The true-gap scheme gets ``odds_tg`` (residual only).
+
+What is cut to pay for it, and said so: the answering arms add_top2, add_cg_all,
+  add_all_tg, add_mean_tg and add_top1_tg are dropped (their residuals stay; true-gap
+  residuals only on the graph items, where passages are short). The positional reading
+  rule above now rests on the residuals and on add_gap's F1. E on A's items goes from
+  20 to 12 per dataset (pair encodes dominate there; it only checks residuals at A's
+  context length). Arms that answer on the graph items and on A's items: full, rerot,
+  blend15, shared, add_all, add_mean, add_top1, add_gap, add_odds, add_odds_top2. On
+  B2: full, shared, add_all, add_mean, add_top1, add_odds, add_odds_top2.
+
+CRITERIA, fixed by the author before any result (the operational rules in brackets
+were chosen by the implementer on the same day, also before any result, and can be
+tightened by the author before the 3B run but not after):
+  (i) In the upper layers the composed cache must be clearly closer to the truth than
+      the base alone. [Primary arm: add_odds. Two places: the gate (dependent triples,
+      reserved positions) and E(a) on the graph items (real prompts, adjacent scheme).
+      In each, R = sqrt(error of the arm / error of the base), squared errors summed
+      over the upper layers (gate: over triples; graph: mean over items of the
+      layer-mean relative residual), paired bootstrap over triples / items. "Closer":
+      the 95 % CI of R entirely below 1, for K and for V. "Clearly": in addition
+      R^2 <= 0.5, the squared error at least halved. Both places must hold. add_all,
+      add_mean, add_top1 and oracle1 are reported by the same rule for comparison.]
+  (ii) At zero online token recompute it must recover at least half of the paired
+      rerot -> full F1 gap, or match blend15 at lower online cost. [Graph items,
+      primary subset, add_odds. Recovery = (F1_arm - F1_rerot) / (F1_full - F1_rerot),
+      point estimate >= 0.5, bootstrap CI shown; only defined if the CI of
+      F1_full - F1_rerot excludes 0, otherwise the criterion is undecidable on these
+      items and reported as such. "Matches blend15": the CI of F1(arm) - F1(blend15)
+      lies above -0.03 (the margin already used in C1). The add_* arms recompute no
+      context token online (flops_frac 0 against blend15's 0.19), but they are not
+      free online: i-1 delta tensors per passage are read, re-rotated and summed, 1 or
+      2 for the top-k arms. Those counts are reported; their wall time is not measured
+      separately, and pair creation is offline cost, reported as before. On A's
+      items (24) the same numbers are shown without a verdict: no power.]
+  (iii) One or two deltas per passage must give nearly the same as all. [The CI of
+      F1(add_odds_top2) - F1(add_odds) and of F1(add_top1) - F1(add_odds) on the same
+      items lies inside +-0.03; next to it the upper-layer residual ratio of top-2 to
+      all. If (ii) fails for add_odds this is reported without a verdict.]
+  The three are gates in sequence, not a family of tests; no multiplicity correction.
+  B2 (few-shot): accuracy per arm vs full and vs shared as before, plus the residual
+  table with the new variants.
+
+E-DYN, dynamic few-shot (where pairs recur). Pool of 64 TREC train demos
+  (class-balanced, the first 64 of B2's sampling order). For each of 200 test
+  questions (the first 200 of B2's test sample) two assemblies of k = 8 demos: RANDOM
+  (a fixed-seed subset, in sampled order) and NEAREST (the 8 demos with the largest
+  Jaccard similarity of lower-cased word sets to the question, most similar last).
+  Arms: full, shared (base only), add_odds, add_top1, all from one pair store per
+  worker keyed by the token ids of (i, j): the adjacent scheme makes a pair's delta
+  independent of where the two demos sit. Reported per condition: accuracy per arm
+  (Wilson), paired differences vs full, vs shared and add_odds - add_top1 (bootstrap
+  over questions), the residual table; and the recurrence, from the logged demo
+  orders over the WHOLE run (not per worker): prompt assemblies, pair uses (28 per
+  assembly), distinct ordered pairs, uses per distinct pair, the fraction of pair
+  uses already seen earlier in question order (hit rate; also over the second half),
+  the cumulative curve, against the 64 * 63 pairs of an order-free store. Descriptive
+  break-even, in token-forwards: a cold assembly costs (k-1)/2 context encodes in pair
+  encodes, so the store beats recomputing the 8 demos only at a hit rate above
+  1 - 2/(k-1) = 0.71 (add_top1 also needs the gap-only controls to rank, about twice
+  that). No threshold is attached to accuracy here; the F1 criteria above decide.
 """
 
 from __future__ import annotations
