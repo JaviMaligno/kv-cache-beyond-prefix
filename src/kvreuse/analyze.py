@@ -1340,6 +1340,8 @@ def _criteria(c, title, verdict=True):
     print(f"\n== {title}: the three pre-registered criteria (primary subset pooled, n={c['n']})"
           + ("" if verdict else "; shown WITHOUT a verdict: no power on these items") + " ==")
     print("  F1: " + "  ".join(f"{a} {v:.3f}" for a, v in c["f1"].items()))
+    if verdict and c["n"] < 30:
+        print(f"  NOTE: only {c['n']} items: the rules below are applied mechanically and decide nothing at this n")
     i = c["i"]
     print(f"  (i) add_odds clearly closer than the base in the upper layers: gate {yn(i['gate_odds_clearly_closer'])}, "
           f"real prompts {yn(i['resid_odds_clearly_closer'])}" + (f" -> {yn(i['met'])}" if verdict else ""))

@@ -243,7 +243,7 @@ def run_dyn(mw, args, path, tag):
     key = lambda c, t: f"DYN/{c}/{t['i']}"
     done = _done_keys(path)
     todo = [(c, t) for c, t in units if key(c, t) not in done]
-    prog = Progress(f"E/DYN {tag}", len(units), len(units) - len(todo), unit="assembly", every_n=20)
+    prog = Progress(f"E/DYN {tag}", len(units), len(units) - len(todo), unit="prompt", every_n=20)
     labels = list(TREC_LABELS.values())
     memo, store = {}, M.PairStore()
     ok = {c: {a: 0 for a in E_ARMS_DYN} for c in DYN_CONDITIONS}

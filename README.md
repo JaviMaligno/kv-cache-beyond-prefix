@@ -171,8 +171,8 @@ A, B1 and B2 all cache each chunk **in isolation** and then repair it. The three
 experiments below change what is cached, each along a different axis. Their arms and
 results live next to the old ones and do not touch them (`src/kvreuse/methods.py`,
 `run_new.py`, `data_new.py`; analysis fixed in `analyze.py` before any 3B run, after a
-0.5B CPU smoke, and amended once on 2026-12-02: see "Pre-registered analysis of C, D,
-E" below). Prior-art notes come from a literature check on 2026-12-02 and should be
+0.5B CPU smoke, and amended twice on 2026-12-02, the second time for E only: see
+"Pre-registered analysis of C, D, E" below). Prior-art notes come from a literature check on 2026-12-02 and should be
 re-read against the papers before publishing.
 
 ### C, stale-context reuse (the API user's case)
@@ -376,7 +376,75 @@ correction, the link between passages is pairwise and order-free, and the depend
 graph is **read off** the delta norms. Whether second-order interactions are small
 enough for this to work is exactly what the residual measures.
 
-### Validation of the new mechanics (`tests/test_new_methods.py`, 0.5B, CPU, fp32)
+#### E after the second amendment: why the sum fails, a gate test, an odds-normalised sum
+
+The CPU smoke below showed the plain sum failing. A co-researcher's critique gave the
+reason: **softmax normalisation**. Each source changes the denominator for the others.
+One head, D reads 0 alone, ½ with A, ½ with B, ⅔ with both; the sum of the two deltas
+predicts 1. Three things were added to E for that (code in `gate.py` and the E part of
+`methods.py`; `core.py` and everything C and D use are unchanged).
+
+**Gate test (`E0`, runs first, minutes).** 24 short triples (A, B, D) from HotpotQA
+distractor bridge questions after one instruction prefix: 12 dependent (D is the
+supporting paragraph that holds the answer, the other supporting paragraph is A in
+half and B in half, the remaining slot is a distractor of the same question) and 12
+controls (the same 12 D, with A and B from other questions). Five forward passes per
+triple with **reserved positions** (A at P.., B after A, D after both, in every arm):
+D, A+D, B+D, A+B+D and B+A+D. An absent passage is not in the cache, so it is in no
+attention numerator or denominator (test G1 compares every arm with HF's own forward
+on the shortened input with explicit `position_ids`). Keys are compared in D's local
+RoPE frame. Per layer, for K and V separately:
+
+    I = F_AB − F_A − F_B + F_0        the error of the pairwise sum, exactly
+
+reported as ‖I‖ / ‖F_AB − F_0‖ (root of sums over triples, paired bootstrap, the
+absolute denominator next to it), for the top third of the layers one by one (24–35 of
+36) and aggregated; the same for the mean delta, the odds-normalised sum and the best
+single parent chosen with the truth. ‖F_AB − F_BA‖ / 2 is a lower bound on the
+worse-order error of **any** estimator that returns one estimate for both orders. The
+first 8 triples are repeated with **packed** positions (D right after whatever
+precedes it: what a pair store would really hold), which adds the placement error.
+
+**`add_odds`, the odds-normalised sum.** In the pair encode `[prefix][j][i]` the
+attention mass m_j that each token of i puts on j's span is recorded per layer (mean
+over heads; forward hooks on `q_proj`). With odds o_j = m_j / (1 − m_j), predecessors S:
+
+    w_j = [o_j / (1 + Σ_{l∈S} o_l)] / m_j  =  1 / ((1 − m_j)(1 + Σ o_l))
+    K/V(i) ≈ base(i) + Σ_j w_j · d_raw(i|j)        per token, per layer
+
+The second form is finite at m_j = 0. One predecessor gives w = 1. For one attention
+with fixed queries, keys and values it is exact for any number of sources (tests O1,
+O2), and on the real model it is exact where it has to be: per head, on the attention
+output of layer 0 in the gate's reserved-position arms (test O7). It is not exact for
+the model: masses are head means, layers compound, and in the full prompt later
+passages have read earlier ones. **A choice made while implementing, before any result, and open to revision before the
+3B run:** the K/V
+of layer l come out of the attention of the layers below l, so layer l is weighted
+with the mean mass of layers 0..l−1. The literal same-layer reading is kept as a
+residual-only diagnostic (`odds_same`). `add_odds_top2` uses the two predecessors with
+the largest mean mass, normalised within those two. Neither needs the gap-only
+control encodes.
+
+**Dynamic few-shot (`DYN`), where pairs recur.** A pool of 64 TREC demos; every test
+question gets its own 8: a fixed-seed random subset, and in a second condition the 8
+nearest by Jaccard similarity of word sets (most similar last). Arms `full`, `shared`,
+`add_odds`, `add_top1`, served from one `PairStore` keyed by the token ids of (i, j):
+the adjacent scheme makes a pair's delta independent of where the two demos sit
+(test S1). Logged: the demo order of every assembly, from which the analysis counts
+prompt assemblies, pair uses (28 each) and distinct ordered pairs over the whole run.
+In token-forwards, a cold assembly costs (k−1)/2 = 3.5 context encodes in pair
+encodes, so the store only beats recomputing the 8 demos at a hit rate above
+1 − 2/(k−1) = 0.71.
+
+**Arms that answer now.** Graph items and A's items: `full`, `rerot`, `blend15`,
+`shared`, `add_all`, `add_mean`, `add_top1`, `add_gap`, `add_odds`, `add_odds_top2`
+(`rerot` and `blend15` are there for the paired rerot → full gap and the blend15
+contrast of criterion (ii)). B2: the same without `rerot`, `blend15`, `add_gap`.
+Dropped as answering arms to pay for the new ones: `add_top2`, `add_cg_all` and the
+three `_tg` arms. Their residuals stay; the true-gap residuals only on the graph
+items, where passages are short.
+
+### Validation of the new mechanics (`tests/test_new_methods.py`, `tests/test_e_composition.py`, 0.5B, CPU, fp32)
 
 | check | what it can catch | result |
 |---|---|---|
@@ -396,6 +464,17 @@ enough for this to work is exactly what the residual measures.
 | E5 additive `base` cache vs `shared` | same object | identical |
 | E6 four passages vs HF's own forward with explicit `position_ids` | true-gap pairs whose predecessor does not start at the prefix, the hole-encoded base, the gap-only control, the **order** of top-k, linear identities between variants | true-gap `all` of passage 4: max abs dK 5.0e-05, dV 4.7e-05; hole-encoded base 2.8e-05; top1 2.5e-05; gap-only control 1.6e-05; top-k equals the argsort of the scores for every passage; identities ≤ 4.6e-05 |
 | scorers of C2/C3 (no model) | sentence needs punctuation and is not a regurgitated passage; lenient name label | passes |
+| O1 the one-head toy case (no model) | the weight formula | D alone 0, with A ½, with B ½, with both ⅔; plain sum 1, odds-normalised sum 0.666667 |
+| O2 random single attention, every subset of 4 sources, 6 query rows (no model) | exactness for any logits and values; w = 1 for one source | max abs error 1.3e-15 (plain sum: 2.76) |
+| O3 limits (no model) | m → 0 and m → 1 | finite; the weight at m = 0 is 1 / (1 + Σ odds) |
+| O4 attention-mass probe vs the statistic `core.forward_tokens` computes itself, all 24 layers | the `q_proj` hooks, RoPE of the queries, masking | max abs diff 1.8e-07; mass of passage 2 on passage 1 between 0.06 and 0.30 by layer |
+| O5 three passages | one predecessor: `odds` = base + delta = the true K/V; two: weights below 1; top-2 of 2 = all | passes (2e-05 to the plain sum, 2e-04 to the truth); V residual on chunks 2–3: base 0.204, `all` 0.102, `mean` 0.023, `top1` 0.023, `odds` 0.052, `odds_same` 0.057 |
+| O6 four passages: the last chunk rebuilt from HF's pair forwards and the literal weight formula | per-token, per-layer alignment of the weights; top-2 by odds is the argsort of the masses | max abs diff 6.1e-05 for both layer alignments |
+| O7 real model, layer 0, per head: attention output of D after A and B at reserved positions | the formula and the per-head masses on the model itself | max abs error / max abs value 4.6e-05 (plain sum 0.44); 17 of 518 (head, token) entries excluded because one head puts more than 1 − 1e-4 of its mass on the predecessor and float32 leaves 1 − m without digits there |
+| G1 the five reserved-position arms and the three packed ones vs HF's own forward with explicit `position_ids` | absent passages are in no denominator; positions; the local key frame | max abs K/V diff 3.1e-05 in every arm |
+| G2 the gate's numbers vs the norms of the tensors | mixed difference, single parents, swap bound, placement terms; layer 0 identical in every arm; triangle inequality | passes |
+| S1 pair store | a hit returns what a fresh encode returns, also at other positions and in another order | warm rerun bit-identical; mixed vs fresh 0.0 |
+| L1, A1, A2 (tokenizer only / no model) | triple and demo loaders (same D in dependent and control, unrelated A and B, nearest = top Jaccard), gate statistics on synthetic rows, pair recurrence counts | passes |
 
 E6 exists because two mutations of `additive_kv` survived E1–E5 in review: keeping the
 **smallest** delta norms instead of the largest, and encoding true-gap predecessors at
@@ -448,6 +527,64 @@ amendment (`kaggle_work/results_smoke`, 64.7 min on a loaded CPU, 0 non-finite).
   length; shortest-pair baseline 0.14). Three items decide nothing, but the earlier
   reading that the graph "found" the gold pair was the length confound.
 
+#### E after the second amendment: what the 0.5B smoke shows (small-model sanity run, not a result)
+
+Bundled script, `KV_SMOKE=1 KV_EXPS=E`, 0.5B, CPU, fp32, with the full gate set (24
+triples, 8 of them also packed), 4 graph items, 2 of A's items, 5 TREC questions per
+B2 config and 10 dynamic few-shot questions (`results/smoke-e-2026-12-02`, 0
+non-finite). It ran after the second amendment was committed. Everything below is
+about a 24-layer model and a handful of items; the 3B run decides.
+
+* **Gate test, 12 dependent + 12 control triples, layers 16–23 of 24, reserved
+  positions.** ‖error‖ / ‖F_AB − F_0‖ on the dependent triples, K | V: plain sum
+  0.63 [0.55, 0.71] | 0.72 [0.66, 0.78]; mean delta 0.38 [0.36, 0.40] | 0.48 [0.45,
+  0.50]; odds-normalised sum 0.51 [0.44, 0.59] | 0.58 [0.53, 0.64]; best single
+  parent (oracle) 0.44 [0.39, 0.50] | 0.55 [0.46, 0.65]; swap bound 0.16 [0.13, 0.19] |
+  0.20 [0.17, 0.22]. The base error is not small (RMS ‖F_AB − F_0‖ 246 | 108, that is
+  0.34 | 0.25 of ‖F_AB‖), so the ratios are stable. Every upper layer alone gives the
+  same order. With **two** parents the plain sum is therefore better than the base
+  here, and by the pre-registered rule it passes "closer" (K and V) and "clearly" for
+  K only; the mean and the odds sum pass both. But the order is mean < single parent
+  ≈ odds < sum: **the odds weights help the sum, and still lose to simply halving
+  both deltas.** Controls look like the dependent triples (sum 0.58 | 0.73, mean
+  0.35 | 0.47, odds 0.49 | 0.61), and the oracle's single parent is the bridge
+  paragraph in 6 of 12: nothing here is specific to the dependency. The swap bound
+  is well below half the base error, so commutativity is not the ceiling. Packed
+  positions (4 + 4 triples): the sum gets worse (dependent 0.73 | 0.81, control
+  0.74 | 0.87), the mean slightly better (0.35 | 0.43); the placement terms are
+  large for the passage that moves far (‖F_0(packed) − F_0(reserved)‖ is 0.40 | 0.71
+  of the packed base error, F_A 0.37 | 0.65, F_B 0.10 | 0.17).
+* **Residual on real prompts (4 graph items, about 9 predecessors per passage),
+  value residual, layer mean:** base 0.095, `all` 0.90, **`odds` 0.162**, `odds_same`
+  0.252, `odds_top2` 0.042, `mean` 0.028, `top1` 0.033, `oracle1` 0.030. In the upper
+  layers R (K | V) is 1.70 | 1.48 for `odds` (worse than the base), 0.58 | 0.69 for
+  `odds_top2`, 0.40 | 0.54 for `mean`, 0.43 | 0.57 for `top1`. On A's 2 items the same:
+  `odds` 0.246 against base 0.104, `mean` 0.028, `top1` 0.038, `odds_top2` 0.054. **So
+  on this model `add_odds` does not beat `add_mean` or `add_top1`; over all
+  predecessors it is worse than no delta at all**, although it removes most of the
+  plain sum's overshoot (0.90 → 0.16). The arithmetic says why: a predecessor gets a
+  mean mass of about 0.13, so with nine of them the weights are about 0.47 each and
+  the odds sum is still about four mean deltas. Softmax normalisation accounts for a
+  small part of the overshoot; most of it is that each delta already carries nearly
+  the whole "something precedes me" effect (test E2, and the controls above). The
+  criterion (i) reading at this n: gate met, real prompts not met.
+* **F1 says nothing at this n** (4 and 2 items): full 0.63, `shared` 0, `add_mean`
+  and `add_top1` 0.38, `add_odds` 0.04, `add_odds_top2` 0.67 on the graph items.
+* **B2, 5 questions per config, one ordering.** Value residual at k = 16 | 32: base
+  0.29 | 0.32, `all` 11.7 | 53, `odds` 1.10 | 1.81, `odds_top2` 0.21 | 0.27, `mean`
+  0.12 | 0.16, `top1` 0.14 | 0.18. With 15 and 31 predecessors the odds sum is far
+  worse than the base, and like the plain sum it gives no well-formed answer (0 of 5
+  at both k); `add_mean` and `add_top1` answer 3 of 5.
+* **Dynamic few-shot, 10 questions × 2 conditions (k = 8 of 64).** Value residual,
+  nearest | random: base 0.32 | 0.25, `odds` 0.59 | 0.50, `odds_top2` 0.20 | 0.15,
+  `mean` 0.11 | 0.08, `top1` 0.12 | 0.09. Accuracy: `add_odds` 1/10 in both
+  conditions, against `full` 6/10 | 5/10, `shared` 5/10 | 7/10, `add_top1` 3/10 |
+  5/10. **Recurrence:** with nearest demos 280 pair uses needed 192 distinct ordered
+  pairs (hit rate 0.31, 0.54 over the second half); with random demos 268 (hit rate
+  0.04); both conditions on one store 447 of 560 (0.20). The break-even against
+  recomputing the 8 demos is 0.71. Ten questions say only that the logging works;
+  the full run has 200 per condition.
+
 ### Pre-registered analysis of C, D, E
 
 **What "pre-registered" means here.** The plan in `analyze.py` (module docstring) was
@@ -498,10 +635,53 @@ as A–B2.
   promising after the residual analysis, the follow-up is E on A's items without the
   true-gap arms (a third fewer encodes) at a larger n.
 
+**Second amendment, 2026-12-02, E only.** It follows the 0.5B CPU smoke above, in
+which the hypothesis as registered failed: the plain sum of deltas had a value
+residual of 0.90 against 0.099 for the base, while the mean delta and a single delta
+got about 3× closer than the base. So what is registered here is a second attempt
+designed after seeing that failure on the small model. It is before any run of E on
+the 3B model and before any run of the new arms, the gate test or the dynamic
+few-shot part on any model: their exactness tests were committed first (`bb9abac`),
+then the text in `analyze.py` (`82ca50d`), then the code (`a2aec2e`). C and D are
+not touched.
+
+* **E0, gate test.** Statistics as described in E's section. Reading fixed in advance:
+  if the sum does not improve on the base on the dependent triples in the upper
+  layers (CI of the ratio not entirely below 1), the gate fails for the sum, as the
+  critique says; the same rule is then applied to the odds-normalised sum, and if it
+  fails too, pairwise composition is not pursued beyond reporting. If the swap bound
+  is at least half the base error, no commutative estimator can rescue both orders.
+* **Criteria fixed by the author before any result** (the operational rule in
+  brackets is the implementer's, chosen the same day and also before any result; the
+  author can tighten it before the 3B run, not after):
+  1. In the upper layers the composed cache must be clearly closer to the truth than
+     the base alone. [Primary arm `add_odds`; in the gate (dependent triples) and on
+     the graph items; R = sqrt(error of the arm / error of the base) over the upper
+     layers; "closer" = the 95 % CI of R entirely below 1 for K and for V; "clearly" =
+     and R² ≤ 0.5. Both places must hold.]
+  2. At zero online token recompute it must recover at least half of the paired
+     rerot → full F1 gap, or match `blend15` at lower online cost. [Graph items,
+     primary subset. Recovery point estimate ≥ 0.5 with its bootstrap CI shown, only
+     defined when the CI of F1(full) − F1(rerot) excludes 0, otherwise undecidable;
+     "matches" = the CI of F1(arm) − F1(blend15) lies above −0.03. The add arms
+     recompute no token online, but they read, re-rotate and sum i−1 delta tensors
+     per passage (1 or 2 for the top-k arms): those counts are reported, their wall
+     time is not measured separately. On A's 24 items the same numbers are printed
+     without a verdict.]
+  3. One or two deltas per passage must give nearly the same as all. [The CI of
+     F1(`add_odds_top2`) − F1(`add_odds`), or of F1(`add_top1`) − F1(`add_odds`), lies
+     inside ±0.03; no verdict unless 2 is met.]
+  The three are gates in sequence; no multiplicity correction.
+* **DYN.** Accuracy per arm and condition (Wilson), paired differences vs `full`, vs
+  `shared` and `add_odds` − `add_top1`, the residual table, and the recurrence counts
+  from the logged demo orders over the whole run. Descriptive; the break-even hit rate
+  (0.71 for k = 8) is printed next to the measured one.
+
 ### Sizes and GPU cost of C + D + E
 
 Defaults of the Kaggle script (and of `kvreuse.run`), chosen to keep the three
-experiments affordable (the target was 4 GPU-h; after the amendment it is about 5).
+experiments affordable (the target was 4 GPU-h; after the amendments it is about 5,
+of which E is about 1.7).
 Where they are smaller than the original plan it says so.
 
 | part | default | plan | per unit on a T4 (estimate) | GPU-h |
@@ -511,12 +691,42 @@ Where they are smaller than the original plan it says so.
 | C3 | 100 items (60 case, 40 length), 2000 tokens, 5 arms with the neutral-header control, up to 48 new tokens | not fixed | 14 s/item | 0.39 |
 | D on A's items | 100 per dataset (200 items), 11 arms | 200 per dataset | 26 s/item | 1.46 |
 | D on B2 | 2 k × 3 orderings × 9 arms × 100 questions | 300 questions | 0.21 s/question | 0.32 |
-| E graph (HotpotQA distractor) | 120 items, 11 arms | 200 | 24 s/item (90 pair + 90 gap-only + 45 true-gap encodes) | 0.80 |
-| E on A's items | **20 per dataset (40 items)** | 200 per dataset | 62 s/item | 0.69 |
-| E on B2 | 2 k × 3 orderings × 11 arms × **60** questions | 300 questions | 0.21 s/question + pair encodes | 0.34 |
-| **total** | | | | **≈ 5.0 GPU-h (≈ 2.5 h wall on 2 × T4); ×1.3 pessimistic ≈ 6.5** |
+| E gate test | 24 triples × 5 passes, 8 of them × 3 more (packed) | new | about 300 short forward calls in all | 0.01 |
+| E graph (HotpotQA distractor) | 120 items, 10 arms | 200 | 25.5 s/item (90 pair + 90 gap-only + 45 true-gap encodes) | 0.85 |
+| E on A's items | **12 per dataset (24 items)**, 10 arms, no true-gap | 200 per dataset | 46.5 s/item | 0.31 |
+| E on B2 | 2 k × 3 orderings × 7 arms × **60** questions, no true-gap | 300 questions | 0.21 s/question + pair encodes | 0.23 |
+| E dynamic few-shot | 200 questions × 2 conditions, k = 8 of 64, 4 arms | new | about 2.9 s/assembly on average | 0.33 |
+| **E total** | | | | **≈ 1.7 GPU-h (≈ 52 min wall on 2 × T4); ×1.3 pessimistic ≈ 2.25** |
+| **C + D + E** | | | | **≈ 4.9 GPU-h (≈ 2.5 h wall on 2 × T4); ×1.3 pessimistic ≈ 6.4** |
 
-This is above the 4 GPU-h target, and the reason is the 2026-12-02 amendment: the
+**E alone, after the second amendment: about 1.7 GPU-h, pessimistic 2.25, against a
+target of 2.5.** What was cut to get there, all of it where pair encodes dominate: E
+on A's items from 20 to 12 per dataset and without the true-gap scheme (a third of
+its encodes, FLOP-bound at that length); the true-gap scheme also off on B2 (496 more
+encodes per k = 32 config); five answering arms dropped (see E's section). The graph
+part keeps its 120 items because the F1 criteria are read there. These are estimates
+from the per-unit costs below, not measurements: gate 144 arm encodes of one to three
+short forwards each at about 0.07 s; graph 225 encodes × 0.07 s + about 2.7 s for the
+attention-mass probe + 10 answering arms × 0.55 s + the `rerot` encodes and the
+`blend15` pass (1.1 s); A's items 14 s of adjacent pair encodes + 13.5 s of gap-only
+controls + 5.5 s of answers + three context-sized encodes (full, shared base, rerot
+base, 3.3 s each) + 0.6 s of `blend15` + about 3 s for the probe and the float32
+accumulators; B2 2520 questions × 0.21 s + (992 + 240) encodes × 3 orderings at 0.08 s;
+DYN 400 assemblies × (0.1 s prefill + 4 answers × 0.21 s + 0.3 s of delta transfers
+and sums) + about 3000 distinct pair encodes and 1000 gap-only controls per worker at
+0.07–0.09 s. The DYN figure is the least certain: the number of distinct pairs is
+exactly what that part measures. The CPU smoke after this amendment ran under a load
+average of 25 to 39, next to the test suite, so its per-item wall times (graph items
+784 s median, A's items 336 s) cannot be used as cost ratios the way the earlier
+smokes were. What can be said from the CPU: a profile of `additive_kv` on six
+passages spends 94 % of its time inside `forward_tokens`, so the probe and the odds
+accumulators are a small share, and A's first item took 169 s against 237 s and
+235 s in the previous smoke, which also ran the true-gap scheme there.
+
+The paragraphs below describe the sizes as they were after the FIRST amendment (C + D
++ E ≈ 5.0 GPU-h, with E graph 0.80, E on A 0.69 at 20 per dataset and E on B2 0.34); C
+and D are unchanged since. That total was above the 4 GPU-h target, and the reason is
+the first amendment: the
 gap-only control adds one encode per adjacent pair (E graph 0.53 → 0.80, E on A
 0.52 → 0.69), E has four more answering arms, C3 has 20 more items, a fifth arm and
 longer answers, and D has one more arm. E on B2 was cut from 100 to 60 questions per
@@ -554,8 +764,9 @@ was set from the measured ratio. The ×1.3 bound covers the rest.
 
 ```bash
 uv sync
-uv run pytest -s tests/                      # validation + both end-to-end smokes (37 tests; 40 min on a loaded CPU)
-KVREUSE_SKIP_SMOKE=1 uv run pytest -s tests/ # validation only: V0-V5, T1-T5, C1-C3, D1-D6, E1-E6, scorers (~6 min)
+uv run pytest -s tests/                      # validation + both end-to-end smokes (50 tests)
+KVREUSE_SKIP_SMOKE=1 uv run pytest -s tests/ # validation only: V0-V5, T1-T5, C1-C3, D1-D6, E1-E6, O1-O7, G1-G2, S1, scorers
+uv run pytest -s tests/test_e_composition.py # E's second amendment only: odds-normalised sum, gate, pair store (~2 min)
 
 # local run (CPU, small model, short contexts)
 uv run python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
@@ -564,7 +775,7 @@ uv run python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --
 # the new experiments (each part has its own size flag; 0 skips it)
 uv run python -m kvreuse.run --exp C,D,E --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
     --n-c1 2 --n-c2 6 --n-c3 5 --c2-max-ctx 800 --n-d 2 --n-d-b2 5 --n-e-graph 3 --n-e 1 --n-e-b2 5 \
-    --b2-seeds 0 --max-ctx 1500 --out results/smoke-new
+    --n-e-gate 8 --n-e-gate-packed 4 --n-e-dyn 6 --b2-seeds 0 --max-ctx 1500 --out results/smoke-new
 uv run python -m kvreuse.analyze results/smoke-new
 ```
 
@@ -584,8 +795,15 @@ kaggle kernels push -p kaggle/kv-beyond-prefix
 * **Which experiments run: env `KV_EXPS`** (comma separated, from `A,B1,B2,C,D,E`).
   The bundled script now defaults to `C,D,E`; set `KV_EXPS=A,B1,B2` to reproduce the
   2026-12-01 run. Sizes of C/D/E: `KV_N_C1`, `KV_N_C2`, `KV_N_C3`, `KV_C2_MAX_CTX`,
-  `KV_N_D`, `KV_N_D_B2`, `KV_N_E_GRAPH`, `KV_N_E`, `KV_N_E_B2` (see the size table
-  above). Shards: `results/{C,D,E}_shard{g}of2.jsonl`, resumable like the others.
+  `KV_N_D`, `KV_N_D_B2`, `KV_N_E_GRAPH`, `KV_N_E`, `KV_N_E_B2`, `KV_N_E_GATE`,
+  `KV_N_E_GATE_PACKED`, `KV_N_E_DYN` (see the size table above). Shards:
+  `results/{C,D,E}_shard{g}of2.jsonl`, resumable like the others.
+* **`KV_EXPS=E` starts with the gate test**: worker 0 runs the 24 triples before
+  anything else of E (about a minute; it is not sharded) and prints the gate table
+  with the pre-registered reading; worker 1 goes straight to the graph items. Then
+  A's items, B2 and the dynamic few-shot part, each sharded over both GPUs with its
+  own progress lines. The table is printed again in the final summary. About 1.7
+  GPU-h, 52 min wall (pessimistic 2.25 GPU-h, 68 min).
 * Two worker processes, one per GPU (`CUDA_VISIBLE_DEVICES`), sharding items (A, B1)
   or (k, seed) configs (B2). Progress: one flushed line per block with done/total,
   s/unit, elapsed and ETA. Full logs in `/kaggle/working/logs/worker{g}.log`.
@@ -594,9 +812,10 @@ kaggle kernels push -p kaggle/kv-beyond-prefix
   version's output as an input and its `results/*.jsonl` are copied in first.
 * Smoke: `KV_SMOKE=1` (or `--smoke`) runs 3 items per LongBench dataset, 5 B1 items
   and 5 TREC questions per config (seed 0), into `results_smoke/`. For C, D, E: 2 C1
-  and 2 D items per dataset, 6 C2, 5 C3, 3 graph items, 1 E item per dataset and 5
-  TREC questions per config.
-* **Estimated cost of C + D + E: about 5.0 GPU-h (about 2.5 h wall on 2 × T4)**, see
+  and 2 D items per dataset, 6 C2, 5 C3, 3 graph items, 1 E item per dataset, 5
+  TREC questions per config, 8 gate triples (4 also packed) and 6 dynamic few-shot
+  questions.
+* **Estimated cost of C + D + E: about 4.9 GPU-h (about 2.5 h wall on 2 × T4)**, see
   the size table above.
 * **Estimated cost of the A/B1/B2 run (measured afterwards: 117.6 min wall): about 3.1 GPU-h (about 1.6 h wall on 2 × T4), with a
   pessimistic bound of about 4.7 GPU-h (about 2.4 h wall).** Kaggle smoke: about 10–15
@@ -626,11 +845,12 @@ src/kvreuse/core.py     manual forward, KV store, re-rotation, encode_chunk, gre
 src/kvreuse/arms.py     arms, context assembly, run_prompt
 src/kvreuse/data.py     LongBench / HotpotQA / TREC loaders
 src/kvreuse/run.py      sharded, resumable experiment runner
-src/kvreuse/methods.py  C stale-context reuse, D layer-split reuse, E pairwise-additive deltas
-src/kvreuse/data_new.py C headers (C1/C2/C3) and E's HotpotQA-distractor graph items
+src/kvreuse/methods.py  C stale-context reuse, D layer-split reuse, E pairwise-additive deltas (plain and odds-normalised)
+src/kvreuse/gate.py     E's gate test: D after A and B at reserved / packed positions, mixed difference, swap bound
+src/kvreuse/data_new.py C headers (C1/C2/C3), E's HotpotQA-distractor graph items, gate triples, dynamic few-shot pool
 src/kvreuse/run_new.py  runners for C, D, E (dispatched from run.py)
-src/kvreuse/analyze.py  pre-registered paired analysis (bootstrap, Wilcoxon, McNemar, Holm), A-E; C-E amended 2026-12-02
-tests/                  V0-V5 + T1-T5 validation, C/D/E exactness tests, scorer tests, two end-to-end smokes
+src/kvreuse/analyze.py  pre-registered paired analysis (bootstrap, Wilcoxon, McNemar, Holm), A-E; C-E amended 2026-12-02, E twice
+tests/                  V0-V5 + T1-T5 validation, C/D/E exactness tests (test_new_methods, test_e_composition), scorer tests, two end-to-end smokes
 kaggle/                 build.py, run_template.py, kv-beyond-prefix/{run.py,kernel-metadata.json}
-RESULTS.md              results of the 2026-12-01 run (A, B1, B2); C, D, E not run on GPU yet
+RESULTS.md              results of the 2026-12-01 run (A, B1, B2); C, D, E are not in it
 ```
