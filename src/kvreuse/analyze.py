@@ -1182,6 +1182,12 @@ def analyze(dirs):
         res["D"] = analyze_d(rows["D"])
     if rows.get("E"):
         res["E"] = analyze_e(rows["E"])
+    if rows.get("F") or rows.get("G"):   # pre-registration and code in analyze_fg
+        from .analyze_fg import analyze_f, analyze_g
+        if rows.get("F"):
+            res["F"] = analyze_f(rows["F"])
+        if rows.get("G"):
+            res["G"] = analyze_g(rows["G"])
     return res
 
 
@@ -1437,6 +1443,9 @@ def report(res):
         _a_rows(ds, d, "A")
     _report_b(res)
     report_new(res)
+    if res.get("F") or res.get("G"):
+        from .analyze_fg import report_fg
+        report_fg(res)
 
 
 def _a_rows(ds, d, title="A"):

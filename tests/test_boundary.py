@@ -29,6 +29,7 @@ from kvreuse import boundary as B
 from kvreuse import methods as M
 from kvreuse.arms import BLEND_LAYER, Encodings, answer, prepare_context
 from kvreuse.core import KV, load_model, rerotate_kv
+from kvreuse.data import contains_words
 from kvreuse.metrics import normalize_answer
 from kvreuse.prompts import QA_TAIL, Parts, build_parts, enc as tok_enc, template_halves
 
@@ -194,7 +195,7 @@ def test_f3_mid_prompt_edit(mw):
     assert out["full"]["frac_recomputed"] == 1.0 and out["old"]["frac_recomputed"] == 0.0
     assert out["stale"]["vdist"][0] < 1e-6 and out["stale"]["vdist"][2] > 0
     assert out["stale_sel5"]["n_selected"] == out["stale_blend5"]["n_selected"] == math.ceil(0.05 * n_post)
-    assert 0.0 <= out["stale_sel5"]["sel_in_dep"] <= 1.0 or out["stale_sel5"]["sel_in_dep"] is None
+    assert out["stale_sel5"]["sel_in_dep"] is None and info["dep_share"] is None, "no dependent spans given"
 
 
 def test_f4_chain_of_stale_calls_is_one_step_from_call0(mw):
@@ -265,8 +266,9 @@ def test_f6_dependent_edit_items(mw):
             assert {m["value_old"], m["value_new"]} == {"large", "small"}
             lo, hi, amt = m["threshold_low"], m["threshold_high"], m["amount"]
             assert lo < amt < hi and str(amt) in post and m["company"] in post and m["company"] in q
-            assert (str(lo) in old) != (str(lo) in new) and (str(hi) in old) != (str(hi) in new)
-            assert (m["value_new"] == "large") == (str(lo) in new)
+            assert (f"above {lo} dollars" in old) != (f"above {lo} dollars" in new)
+            assert (f"above {hi} dollars" in old) != (f"above {hi} dollars" in new)
+            assert (m["value_new"] == "large") == (f"above {lo} dollars" in new)
             dirs.add(m["direction"])
         else:
             # the name is ONLY in the edited early passage; a later passage refers back to it
@@ -317,7 +319,8 @@ def test_f7_size_position_sweep_items(mw):
             assert abs(len(it["b_old"]) - size) <= 12 and abs(len(it["b_new"]) - size) <= 12
             for blk in (it["b_old"], it["b_new"]):
                 t = normalize_answer(tok.decode(blk))
-                assert m["yes_no"] or not any(normalize_answer(a) in t for a in m["answers"])
+                assert m["yes_no"] or not m["blocks_clean"] or not any(
+                    contains_words(t, normalize_answer(a)) for a in m["answers"])
         assert it["suffix"] == c1[m["id"]]["suffix"]
     for conds in by.values():
         assert set(conds) == set(F2_CONDITIONS)

@@ -1,4 +1,4 @@
-"""Experiment runner (A, B1, B2 here; C, D, E in ``run_new``), resumable, sharded
+"""Experiment runner (A, B1, B2 here; C, D, E in ``run_new``; F, G in ``run_fg``), resumable, sharded
 across workers.
 
     python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
@@ -240,12 +240,25 @@ def main(argv=None):
     ap.add_argument("--n-e-dyn", type=int, default=200, help="E dynamic few-shot test questions (x 2 conditions)")
     ap.add_argument("--e-dyn-pool", type=int, default=64, help="demo pool of the dynamic few-shot part")
     ap.add_argument("--e-dyn-k", type=int, default=8, help="demos per assembly in the dynamic few-shot part")
+    # Experiments F, G (run_fg.py). 0 skips a part.
+    ap.add_argument("--n-f1", type=int, default=100, help="F1 dependent-edit items PER FAMILY (alias, rule, coref)")
+    ap.add_argument("--f1-max-par", type=int, default=10, help="F1: real paragraphs per item")
+    ap.add_argument("--f1-max-new", type=int, default=16, help="F1: answers are a number, a word or a name")
+    ap.add_argument("--n-f2", type=int, default=25, help="F2 questions per LongBench dataset (x 6 conditions)")
+    ap.add_argument("--n-f3", type=int, default=25, help="F3 chained-edit items per LongBench dataset")
+    ap.add_argument("--n-g", type=int, default=24, help="G test prompts (x 2 edit kinds)")
+    ap.add_argument("--n-g-cal", type=int, default=24, help="G2 calibration prompts (0 skips G2)")
+    ap.add_argument("--g-ks", default="8,32", help="G1: top-k values ('' skips G1)")
+    ap.add_argument("--g-ranks", default="64,128", help="G2: reconstruction ranks ('' skips G2)")
+    ap.add_argument("--g-cal-tok", type=int, default=40, help="G2: sampled tokens per calibration prompt and edit kind")
     ap.add_argument("--out", default="results/run")
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--nshards", type=int, default=1)
     args = ap.parse_args(argv)
     args.b2_k = [int(x) for x in args.b2_k.split(",")]
     args.b2_seeds = [int(x) for x in args.b2_seeds.split(",")]
+    args.g_ks = [int(x) for x in args.g_ks.split(",") if x]
+    args.g_ranks = [int(x) for x in args.g_ranks.split(",") if x]
     dtype = args.dtype or ("float16" if args.device.startswith("cuda") else "float32")
     os.makedirs(args.out, exist_ok=True)
     tag = f"g{args.shard}"
@@ -262,6 +275,9 @@ def main(argv=None):
         if exp in ("C", "D", "E"):
             from . import run_new
             fn = {"C": run_new.run_c, "D": run_new.run_d, "E": run_new.run_e}[exp]
+        elif exp in ("F", "G"):
+            from . import run_fg
+            fn = {"F": run_fg.run_f, "G": run_fg.run_g}[exp]
         else:
             fn = {"A": run_a, "B1": run_b1, "B2": run_b2}[exp]
         fn(mw, args, path, tag)

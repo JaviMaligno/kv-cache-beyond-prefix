@@ -172,3 +172,442 @@ G2, MLP response reconstruction (IDEAS.md idea 3). g(x) = SiLU(W_gate x) * (W_up
 """
 
 from __future__ import annotations
+
+import numpy as np
+
+from . import analyze as AN
+
+LEAK_BAND = 0.05        # F1 reading bands on the leak rate
+USABLE_SHARE = 0.5      # a family needs this share of valid pairs
+WORK_GATE = 0.30        # G1: share of suffix token-layer work that must survive
+ORACLE_GATE = 0.5       # G2: the rank-128 oracle must at least halve the frozen error
+
+
+# ----------------------------------------------------------------------------
+# F1
+# ----------------------------------------------------------------------------
+
+def band(w):
+    if not w or w["n"] == 0:
+        return "no valid pairs"
+    return "no practical leak" if w["hi"] < LEAK_BAND else "leaks" if w["lo"] > LEAK_BAND else "inconclusive at this n"
+
+
+def _f1_group(items, field="label"):
+    n = len(items)
+    valid = [it for it in items if it["arms"]["full"][field] == "new" and it["arms"]["old"][field] == "old"]
+    counts = lambda arm, its: {l: [it["arms"][arm][field] for it in its].count(l) for l in ("new", "old", "both", "neither")}
+    e = {"n": n, "n_valid": len(valid), "usable": bool(n) and len(valid) / n >= USABLE_SHARE,
+         "full": counts("full", items), "old": counts("old", items),
+         "full_new": AN.wilson(counts("full", items)["new"], n), "old_old": AN.wilson(counts("old", items)["old"], n),
+         "dep_share": float(np.mean([it["dep_share"] for it in items])) if n else float("nan"), "arms": {}}
+    stale_leak = [it["arms"]["stale"][field] in ("old", "both") for it in valid] if "stale" in items[0]["arms"] else []
+    for arm in items[0]["arms"]:
+        if not arm.startswith("stale"):
+            continue
+        c = counts(arm, valid)
+        nv = len(valid)
+        a = {"counts_valid": c, "counts_all": counts(arm, items),
+             "leak": AN.wilson(c["old"] + c["both"], nv), "new": AN.wilson(c["new"], nv),
+             "old_strict": AN.wilson(c["old"], nv), "neither": AN.wilson(c["neither"], nv),
+             "kl_full": float(np.mean([it["arms"][arm]["kl_full"] for it in items])),
+             "same_text": float(np.mean([it["arms"][arm]["same_text"] for it in items])),
+             "frac_recomputed": float(np.mean([it["arms"][arm]["frac_recomputed"] for it in items]))}
+        a["band"] = band(a["leak"])
+        if arm != "stale":
+            leak = [it["arms"][arm][field] in ("old", "both") for it in valid]
+            p, only_arm, only_stale = AN.mcnemar_p(stale_leak, leak) if valid else (float("nan"), 0, 0)
+            a["vs_stale"] = {"mcnemar_p": p, "leak_only_stale": only_arm, "leak_only_arm": only_stale}
+            sid = [it["arms"][arm].get("sel_in_dep") for it in items]
+            sid = [x for x in sid if x is not None]
+            a["sel_in_dep"] = float(np.mean(sid)) if sid else None
+        e["arms"][arm] = a
+    st = e["arms"].get("stale")
+    for arm, a in e["arms"].items():
+        if arm != "stale" and st:
+            a["fixes_leak"] = st["band"] == "leaks" and a["band"] == "no practical leak"
+    return e
+
+
+def analyze_f1(rows):
+    groups = {}
+    for r in rows:
+        groups.setdefault(r["family"], []).append(r)
+        groups.setdefault(f"{r['family']}: {r['direction']}", []).append(r)
+    out = {name: _f1_group(items) for name, items in sorted(groups.items())}
+    fams = sorted({r["family"] for r in rows})
+    usable = [f for f in fams if out[f]["usable"]]
+    out["pooled (usable families)"] = _f1_group([r for r in rows if r["family"] in usable]) if usable else {"n": 0}
+    out["_families"] = {"all": fams, "usable": usable}
+    cor = [r for r in rows if r["family"] == "coref"]
+    if cor:
+        out["coref [lenient: any name token]"] = _f1_group(cor, "label_lenient")
+    ov = [r["sel_overlap"] for r in rows if r.get("sel_overlap") is not None]
+    out["_sel_overlap"] = float(np.mean(ov)) if ov else None
+    return out
+
+
+# ----------------------------------------------------------------------------
+# F2, F3
+# ----------------------------------------------------------------------------
+
+def _arm_vs_full(items, arms_of, arm, idx):
+    """C1's statistics for one arm; ``arms_of(item)`` returns the item's arm dict."""
+    g = lambda a, f: np.array([float(arms_of(it)[a][f]) for it in items])
+    d = g(arm, "f1") - g("full", "f1")
+    e = {"f1": float(g(arm, "f1").mean()), "f1_full": float(g("full", "f1").mean()),
+         "vs_full": {**AN.boot_mean(d, idx), "wilcoxon_p": AN.wilcoxon_p(d)},
+         "kl_full": AN.boot_mean(g(arm, "kl_full"), idx), "same_text": AN.boot_mean(g(arm, "same_text"), idx),
+         "top1_agree": AN.boot_mean(g(arm, "top1_agree"), idx),
+         "tf_lp_minus_full": AN.boot_mean(g(arm, "tf_lp_full") - g("full", "tf_lp_full"), idx),
+         "frac_recomputed": float(g(arm, "frac_recomputed").mean())}
+    e["vs_full"]["within_margin"] = bool(e["vs_full"]["lo"] >= -AN.F1_MARGIN and e["vs_full"]["hi"] <= AN.F1_MARGIN)
+    if arms_of(items[0])[arm].get("vdist") is not None:
+        e["vdist_by_layer"] = np.mean([arms_of(it)[arm]["vdist"] for it in items], 0).tolist()
+        e["kdist_by_layer"] = np.mean([arms_of(it)[arm]["kdist"] for it in items], 0).tolist()
+        e["vdist_mean"], e["kdist_mean"] = float(np.mean(e["vdist_by_layer"])), float(np.mean(e["kdist_by_layer"]))
+    return e
+
+
+def _contrast(a_items, b_items, value):
+    """Paired difference value(a) - value(b) over the questions present in both."""
+    kb = {(r["dataset"], r["id"]): r for r in b_items}
+    d = [value(r) - value(kb[(r["dataset"], r["id"])]) for r in a_items if (r["dataset"], r["id"]) in kb]
+    return AN.boot_mean(d) if d else None
+
+
+def analyze_f2(rows):
+    from .data_f import F2_CONDITIONS, F2_SIZES
+
+    out = {}
+    for subset in ("primary", "all"):
+        res, by = {}, {}
+        for r in rows:
+            if subset == "all" or AN._primary(r):
+                by.setdefault(r["condition"], []).append(r)
+        for cond in F2_CONDITIONS:
+            items = by.get(cond)
+            if not items:
+                continue
+            idx = AN._idx(len(items))
+            res[cond] = {"n": len(items), "block_tokens": float(np.mean([r["n_block_new"] for r in items])),
+                         "stale_tokens": float(np.mean([r["stale_tokens"] for r in items])),
+                         "exact_passage_tokens": float(np.mean([r["exact_passage_tokens"] for r in items])),
+                         "shift_abs": float(np.mean([abs(r["shift"]) for r in items])),
+                         "arms": {arm: _arm_vs_full(items, lambda it: it["arms"], arm, idx)
+                                  for arm in items[0]["arms"] if arm != "full"}}
+        kl = lambda r: float(r["arms"]["stale"]["kl_full"])
+        vd = lambda r: float(np.mean(r["arms"]["stale"]["vdist"]))
+        con = {}
+        big, small = max(F2_SIZES), min(F2_SIZES)
+        pairs = [(f"{p}{big}", f"{p}{small}") for p in ("front", "mid")] + [(f"front{s}", f"mid{s}") for s in F2_SIZES]
+        for a, b in pairs:
+            if a in by and b in by:
+                con[f"{a} - {b}"] = {"kl": _contrast(by[a], by[b], kl), "vdist": _contrast(by[a], by[b], vd)}
+        res["_contrasts"] = con
+        left = [c for c in F2_CONDITIONS if c in res and not res[c]["arms"]["stale"]["vs_full"]["within_margin"]]
+        res["_outside_margin"] = left
+        out[subset] = res
+    return out
+
+
+def analyze_f3(rows):
+    out = {}
+    for subset in ("primary", "all"):
+        items = [r for r in rows if subset == "all" or AN._primary(r)]
+        if not items:
+            continue
+        idx = AN._idx(len(items))
+        depths = sorted(items[0]["depths"], key=int)
+        res = {"n": len(items), "depths": {}}
+        for d in depths:
+            arms = [a for a in items[0]["depths"][d]["arms"] if a != "full"]
+            res["depths"][d] = {"arms": {a: _arm_vs_full(items, lambda it, d=d: it["depths"][d]["arms"], a, idx)
+                                         for a in arms},
+                                "rot_err_max": float(max(r["depths"][d]["rot_err"] for r in items)),
+                                "shift_abs": float(np.mean([abs(r["depths"][d]["shift_total"]) for r in items]))}
+        lo, hi = depths[0], depths[-1]
+        drift = {}
+        for a in res["depths"][hi]["arms"]:
+            f = lambda field, red=float: np.array([red(r["depths"][hi]["arms"][a][field]) - red(r["depths"][lo]["arms"][a][field])
+                                                   for r in items])
+            kl = AN.boot_mean(f("kl_full"), idx)
+            drift[a] = {"kl": kl, "vdist": AN.boot_mean(f("vdist", lambda v: float(np.mean(v))), idx),
+                        "same_text": AN.boot_mean(f("same_text"), idx), "accumulates": bool(kl["lo"] > 0)}
+        res["drift"] = {"from": lo, "to": hi, "arms": drift}
+        out[subset] = res
+    return out
+
+
+def analyze_f(rows):
+    by = {}
+    for r in rows:
+        by.setdefault(r["part"], []).append(r)
+    return {"F1": analyze_f1(by["F1"]) if by.get("F1") else {}, "F2": analyze_f2(by["F2"]) if by.get("F2") else {},
+            "F3": analyze_f3(by["F3"]) if by.get("F3") else {}}
+
+
+# ----------------------------------------------------------------------------
+# G
+# ----------------------------------------------------------------------------
+
+def _ratio_boot(num, den, idx):
+    """sum(num) / sum(den) over prompts, with a bootstrap CI (both resampled together)."""
+    num, den = np.asarray(num, float), np.asarray(den, float)
+    if len(num) == 0 or den.sum() <= 0:
+        return dict(mean=float("nan"), lo=float("nan"), hi=float("nan"), n=len(num))
+    b = num[idx].sum(1) / np.maximum(den[idx].sum(1), 1e-300)
+    return dict(mean=float(num.sum() / den.sum()), lo=float(np.percentile(b, 2.5)), hi=float(np.percentile(b, 97.5)),
+                n=len(num))
+
+
+def analyze_g1(rows):
+    out = {}
+    for kind in sorted({r["kind"] for r in rows}):
+        every = [r for r in rows if r["kind"] == kind]
+        items = [r for r in every if not r["skipped"]]
+        e = {"n": len(items), "n_skipped": len(every) - len(items), "k": {}}
+        if not items:
+            out[kind] = e
+            continue
+        idx = AN._idx(len(items))
+        e["n_changed"] = float(np.mean([r["n_changed"] for r in items]))
+        e["suffix_share"] = float(np.mean([r["sims"][next(iter(r["sims"]))]["n_suffix"] / r["ctx_len"] for r in items]))
+        if items[0]["arms"]:
+            f1 = lambda a: np.array([float(r["arms"][a]["f1"]) for r in items])
+            e["f1"] = {a: AN.boot_mean(f1(a), idx) for a in items[0]["arms"]}
+            e["f1_gap_dense_rerot"] = AN.boot_mean(f1("full") - f1("rerot"), idx)
+        for k in items[0]["sims"]:
+            s = [r["sims"][k] for r in items]
+            L = len(s[0]["row_clean"])
+            lost = lambda key: (np.mean([np.array(x[key]) / max(1, x["n_suffix"]) for x in s], 0)).tolist()
+            ke = {"work_saved": AN.boot_mean([x["work_saved"] for x in s], idx),
+                  "row_clean_by_layer": np.mean([x["row_clean"] for x in s], 0).tolist(),
+                  "head_ok_by_layer": np.mean([x["head_ok"] for x in s], 0).tolist(),
+                  "head_ok_clean_by_layer": np.mean([x["head_ok_clean"] for x in s], 0).tolist(),
+                  "lost_input_by_layer": lost("lost_input"), "lost_winner_by_layer": lost("lost_winner"),
+                  "lost_challenger_by_layer": lost("lost_challenger"),
+                  "verify_max_diff": float(max(max(x["verify_max_diff"]) for x in s)),
+                  "prefix_rows_dirty": int(sum(x["prefix_rows_dirty"] for x in s)), "n_layers": L}
+            ke["work_gate"] = bool(ke["work_saved"]["mean"] >= WORK_GATE)
+            arm = f"sparse{k}"
+            if items[0]["arms"] and arm in items[0]["arms"]:
+                dense, rerot, sp = (float(e["f1"][a]["mean"]) for a in ("full", "rerot", arm))
+                gap = dense - rerot
+                target = rerot + 0.5 * gap if gap > 0 else dense
+                ke.update({"f1": e["f1"][arm], "f1_minus_dense": AN.boot_mean(f1(arm) - f1("full"), idx),
+                           "same_text": float(np.mean([r["arms"][arm]["same_text"] for r in items])),
+                           "kl_dense": float(np.mean([r["arms"][arm]["kl_full"] for r in items])),
+                           "f1_target": target, "f1_gate": bool(sp >= target),
+                           "f1_rule": "halfway from rerot to dense" if gap > 0 else "dense (no positive gap)"})
+            e["k"][k] = ke
+        out[kind] = e
+    hd = out.get("header", {})
+    out["_gate"] = {k: {"f1": v.get("f1_gate"), "work": v["work_gate"], "passes": bool(v.get("f1_gate") and v["work_gate"])}
+                    for k, v in hd.get("k", {}).items()}
+    return out
+
+
+def analyze_g2(rows):
+    out = {}
+    for kind in sorted({r["kind"] for r in rows}):
+        every = [r for r in rows if r["kind"] == kind]
+        items = [r for r in every if not r["skipped"]]
+        e = {"n": len(items), "n_skipped": len(every) - len(items)}
+        if not items:
+            out[kind] = e
+            continue
+        idx = AN._idx(len(items))
+        L = len(items[0]["open_loop"])
+        up = list(range(round(2 * L / 3), L))
+        ranks = sorted(items[0]["open_loop"][0]["recon"], key=int)
+        e.update({"upper_layers": [up[0], up[-1]], "ranks": ranks,
+                  "r_eff": {r: [int(min(it["r_eff"][r][li] for it in items)) for li in (0, L - 1)] for r in ranks},
+                  "n_cal_samples": items[0].get("n_cal_samples"), "groups": {}})
+        for grp in sorted(items[0]["open_loop"][0]["by"]):
+            cell = lambda it, li: it["open_loop"][li]["by"][grp]
+            tot = lambda f, layers: [sum(f(cell(it, li)) for li in layers) for it in items]
+            ge = {"layers": [], "upper": {}, "all": {}}
+            for name, layers in (("upper", up), ("all", list(range(L)))):
+                fz, nm = tot(lambda c: c["frozen"], layers), tot(lambda c: c["norm"], layers)
+                ge[name] = {"frozen_over_norm": _ratio_boot(fz, nm, idx),
+                            "recon_over_frozen": {r: _ratio_boot(tot(lambda c: c["recon"][r], layers), fz, idx) for r in ranks},
+                            "oracle_over_frozen": {r: _ratio_boot(tot(lambda c: c["oracle"][r], layers), fz, idx) for r in ranks}}
+            for li in range(L):
+                fz = sum(cell(it, li)["frozen"] for it in items)
+                ge["layers"].append({"frozen_over_norm": fz / max(sum(cell(it, li)["norm"] for it in items), 1e-300),
+                                     "recon_over_frozen": {r: sum(cell(it, li)["recon"][r] for it in items) / max(fz, 1e-300) for r in ranks},
+                                     "oracle_over_frozen": {r: sum(cell(it, li)["oracle"][r] for it in items) / max(fz, 1e-300) for r in ranks}})
+            e["groups"][grp] = ge
+        top = ranks[-1]
+        orc = e["groups"]["post"]["upper"]["oracle_over_frozen"][top]
+        e["stop_rule"] = {"rank": top, "oracle_over_frozen_upper": orc, "subspace_fails": bool(not orc["mean"] <= ORACLE_GATE)}
+        arms = {}
+        for a in items[0]["arms"]:
+            g = lambda f: np.array([float(it["arms"][a][f]) for it in items])
+            arms[a] = {"f1": AN.boot_mean(g("f1"), idx), "kl_full": AN.boot_mean(g("kl_full"), idx),
+                       "same_text": AN.boot_mean(g("same_text"), idx),
+                       "tf_lp_minus_full": AN.boot_mean(g("tf_lp_full") - np.array(
+                           [float(it["arms"]["full"]["tf_lp_full"]) for it in items]), idx),
+                       "flops_frac": float(g("flops_frac").mean()), "vdist_mean": float(np.mean(
+                           [np.mean(it["arms"][a]["vdist"]) for it in items]))}
+        e["arms"] = arms
+        e["flops"] = {r: {k: float(np.mean([it["flops"][r][k] for it in items])) for k in items[0]["flops"][r]} for r in ranks}
+        e["replaced_share"] = float(np.mean([it["replaced_share"] for it in items]))
+        base = min(arms[a]["kl_full"]["mean"] for a in ("stale", "frozen") if a in arms)
+        e["closed_loop_fails"] = {a: bool(arms[a]["kl_full"]["mean"] >= base) for a in arms if a.startswith("recon")}
+        out[kind] = e
+    return out
+
+
+def analyze_g(rows):
+    by = {}
+    for r in rows:
+        by.setdefault(r["part"], []).append(r)
+    return {"G1": analyze_g1(by["G1"]) if by.get("G1") else {}, "G2": analyze_g2(by["G2"]) if by.get("G2") else {}}
+
+
+# ----------------------------------------------------------------------------
+# Report
+# ----------------------------------------------------------------------------
+
+def _layers(vals, fmt="{:.2f}", n=12):
+    """A per-layer list, thinned to about ``n`` evenly spaced layers: 'l:value'."""
+    L = len(vals)
+    pick = sorted({round(i * (L - 1) / (n - 1)) for i in range(n)}) if L > n else range(L)
+    return " ".join(f"{l}:{fmt.format(vals[l])}" for l in pick)
+
+
+def report_f(f):
+    ci, w = AN._ci, AN._w
+    f1 = f.get("F1", {})
+    if f1:
+        fam = f1["_families"]
+        print(f"\n== F1 dependent edits: usable families {fam['usable']} of {fam['all']} "
+              f"(usable = at least {USABLE_SHARE:.0%} valid pairs: full answers NEW and old answers OLD) ==")
+        for name, d in f1.items():
+            if name.startswith("_") or not d.get("n"):
+                continue
+            print(f"\n-- F1 {name}: n={d['n']}, valid pairs {d['n_valid']}"
+                  + ("" if d["usable"] else "  ** UNUSABLE on this model: no leak statement **"))
+            print(f"   full  {d['full']} | answers new {w(d['full_new'])}")
+            print(f"   old   {d['old']} | answers old {w(d['old_old'])}")
+            for arm, a in d["arms"].items():
+                line = (f"   {arm:14s} among valid pairs: LEAK (old or both) {w(a['leak'])} -> {a['band']}; "
+                        f"new {a['new']['rate']:.3f}, strictly old {a['old_strict']['rate']:.3f}, "
+                        f"neither {a['neither']['rate']:.3f} | all items: KL {a['kl_full']:.4f}, same text "
+                        f"{a['same_text']:.3f}, recomputed {a['frac_recomputed']:.3f}")
+                if "vs_stale" in a:
+                    v = a["vs_stale"]
+                    line += (f" | vs stale: McNemar p {v['mcnemar_p']:.3f} (leak only in stale {v['leak_only_stale']}, "
+                             f"only here {v['leak_only_arm']}); fixes the leak: {a.get('fixes_leak')}")
+                    if a.get("sel_in_dep") is not None:
+                        line += f"; selected tokens in dependent passages {a['sel_in_dep']:.2f} (their share {d['dep_share']:.2f})"
+                print(line)
+        if f1.get("_sel_overlap") is not None:
+            print(f"\n   stale_sel5 and stale_blend5 pick the same tokens: mean overlap {f1['_sel_overlap']:.2f}")
+    for subset in ("primary",):
+        d2 = f.get("F2", {}).get(subset, {})
+        if d2:
+            print(f"\n== F2 edit size x position, unrelated edits ({subset} subset, both datasets): arm vs full ==")
+            print(f"{'condition':9s} {'n':>3s} {'block':>6s} {'stale tok':>9s} {'exact tok':>9s}  {'arm':6s} "
+                  f"{'F1 - full [95% CI]':28s} {'in +-0.03':>9s} {'same text':>9s} {'KL':>8s} {'tf_lp - full':>12s} {'V dist':>8s}")
+            for cond, e in d2.items():
+                if cond.startswith("_"):
+                    continue
+                for arm, a in e["arms"].items():
+                    print(f"{cond:9s} {e['n']:3d} {e['block_tokens']:6.0f} {e['stale_tokens']:9.0f} "
+                          f"{e['exact_passage_tokens']:9.0f}  {arm:6s} {ci(a['vs_full']):28s} "
+                          f"{str(a['vs_full']['within_margin']):>9s} {a['same_text']['mean']:9.3f} "
+                          f"{a['kl_full']['mean']:8.4f} {a['tf_lp_minus_full']['mean']:+12.3f} "
+                          f"{a.get('vdist_mean', float('nan')):8.4f}")
+            for name, c in d2.get("_contrasts", {}).items():
+                print(f"  stale, {name}: KL {ci(c['kl'], 4)}; layer-mean V distance {ci(c['vdist'], 4)}")
+            print(f"  conditions whose F1 CI leaves the margin: {d2.get('_outside_margin') or 'none'}")
+            for cond, e in d2.items():
+                if not cond.startswith("_") and "vdist_by_layer" in e["arms"].get("stale", {}):
+                    print(f"  V distance by layer, {cond:9s}: " + _layers(e["arms"]["stale"]["vdist_by_layer"], "{:.4f}"))
+        d3 = f.get("F3", {}).get(subset)
+        if d3:
+            print(f"\n== F3 chained stale calls ({subset} subset, n={d3['n']}): the chain's cache vs the true "
+                  f"computation at that depth ==")
+            print(f"{'depth':>5s} {'chain':13s} {'F1 - full [95% CI]':28s} {'in +-0.03':>9s} {'same text':>9s} {'KL':>8s} "
+                  f"{'tf_lp - full':>12s} {'V dist':>8s} {'recomp':>7s}")
+            for d, e in d3["depths"].items():
+                for arm, a in e["arms"].items():
+                    print(f"{d:>5s} {arm:13s} {ci(a['vs_full']):28s} {str(a['vs_full']['within_margin']):>9s} "
+                          f"{a['same_text']['mean']:9.3f} {a['kl_full']['mean']:8.4f} "
+                          f"{a['tf_lp_minus_full']['mean']:+12.3f} {a.get('vdist_mean', float('nan')):8.4f} "
+                          f"{a['frac_recomputed']:7.3f}")
+                print(f"      key rounding of the composed rotations (stale chain), max relative: {e['rot_err_max']:.1e}")
+            dr = d3["drift"]
+            for arm, a in dr["arms"].items():
+                print(f"  drift {arm}, depth {dr['to']} - depth {dr['from']}: KL {ci(a['kl'], 4)}; V distance "
+                      f"{ci(a['vdist'], 4)}; same text {ci(a['same_text'])} -> accumulates: {a['accumulates']}")
+
+
+def report_g(g):
+    ci = AN._ci
+    g1 = g.get("G1", {})
+    for kind, e in g1.items():
+        if kind.startswith("_") or not e.get("n"):
+            continue
+        print(f"\n== G1 top-k attention maintenance, {kind} edit: n={e['n']} (skipped {e['n_skipped']}), "
+              f"{e['n_changed']:.1f} tokens changed, suffix = {e['suffix_share']:.2f} of the context ==")
+        if "f1" in e:
+            print("   F1: " + ", ".join(f"{'dense' if a == 'full' else a} {ci(v)}" for a, v in e["f1"].items())
+                  + f"; dense - rerot {ci(e['f1_gap_dense_rerot'])}")
+        for k, v in e["k"].items():
+            print(f"   k={k}: suffix token-layer work that survives {ci(v['work_saved'])} (gate >= {WORK_GATE}: "
+                  f"{v['work_gate']}); max |dh| over certified rows {v['verify_max_diff']:.1e}, prefix rows lost "
+                  f"{v['prefix_rows_dirty']}")
+            if "f1" in v:
+                print(f"        sparse F1 {ci(v['f1'])}, minus dense {ci(v['f1_minus_dense'])}, same text as dense "
+                      f"{v['same_text']:.2f}, KL {v['kl_dense']:.3f}; target ({v['f1_rule']}) {v['f1_target']:.3f}: "
+                      f"{v['f1_gate']}")
+            print("        rows certified by layer:        " + _layers(v["row_clean_by_layer"]))
+            print("        (token, head) certified:        " + _layers(v["head_ok_by_layer"]))
+            print("        ... among rows with clean input: " + _layers(v["head_ok_clean_by_layer"]))
+            print("        suffix rows lost to a dirty input / a dirty winner / a new entrant only: "
+                  + _layers(v["lost_input_by_layer"]) + " | " + _layers(v["lost_winner_by_layer"]) + " | "
+                  + _layers(v["lost_challenger_by_layer"]))
+    if g1.get("_gate"):
+        print("   GATE (header kind; F1 at least the target AND work saved >= 0.30): "
+              + ", ".join(f"k={k}: F1 {v['f1']}, work {v['work']} -> {'PASS' if v['passes'] else 'FAIL'}"
+                          for k, v in g1["_gate"].items()))
+    for kind, e in g.get("G2", {}).items():
+        if not e.get("n"):
+            continue
+        print(f"\n== G2 MLP reconstruction, {kind} edit: n={e['n']} (skipped {e['n_skipped']}), calibration samples "
+              f"{e['n_cal_samples']}, effective ranks (first, last layer) {e['r_eff']} ==")
+        for grp, ge in e["groups"].items():
+            u = ge["upper"]
+            print(f"   open loop, tokens '{grp}', layers {e['upper_layers'][0]}-{e['upper_layers'][1]}: "
+                  f"frozen error / |y|^2 = {ci(u['frozen_over_norm'], 5)}")
+            for r in e["ranks"]:
+                print(f"      rank {r}: sampled / frozen {ci(u['recon_over_frozen'][r])}; oracle / frozen "
+                      f"{ci(u['oracle_over_frozen'][r])}   (all layers: {ge['all']['recon_over_frozen'][r]['mean']:.3f}, "
+                      f"{ge['all']['oracle_over_frozen'][r]['mean']:.3f})")
+            top = e["ranks"][-1]
+            print("      by layer, frozen / |y|^2:          " + _layers([x["frozen_over_norm"] for x in ge["layers"]], "{:.1e}"))
+            print(f"      by layer, sampled {top} / frozen:  " + _layers([x["recon_over_frozen"][top] for x in ge["layers"]]))
+            print(f"      by layer, oracle {top} / frozen:   " + _layers([x["oracle_over_frozen"][top] for x in ge["layers"]]))
+        s = e["stop_rule"]
+        print(f"   STOP RULE: rank-{s['rank']} oracle / frozen in the upper layers {ci(s['oracle_over_frozen_upper'])} "
+              f"(must be <= {ORACLE_GATE}) -> subspace hypothesis fails: {s['subspace_fails']}")
+        print(f"   closed loop (replaced share {e['replaced_share']:.3f}):")
+        for a, v in e["arms"].items():
+            print(f"      {a:9s} F1 {v['f1']['mean']:.3f} | same text {v['same_text']['mean']:.3f} | KL "
+                  f"{v['kl_full']['mean']:.4f} [{v['kl_full']['lo']:.4f}, {v['kl_full']['hi']:.4f}] | tf_lp - full "
+                  f"{v['tf_lp_minus_full']['mean']:+.3f} | V dist {v['vdist_mean']:.4f} | flops {v['flops_frac']:.3f}")
+        print("   closed-loop KL not below the better of stale and frozen: " + str(e["closed_loop_fails"]))
+        for r, fl in e["flops"].items():
+            print(f"   FLOP arithmetic, rank {r}: MLP share of a layer {fl['mlp_share']:.3f}, thin / dense "
+                  f"{fl['thin_over_dense']:.4f}, saved per replaced row {fl['saved_per_replaced_row']:.3f}")
+
+
+def report_fg(res):
+    if res.get("F"):
+        report_f(res["F"])
+    if res.get("G"):
+        report_g(res["G"])

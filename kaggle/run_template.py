@@ -5,8 +5,12 @@ Orchestrator (default): installs pinned transformers, downloads model + data onc
 spawns one worker per GPU (CUDA_VISIBLE_DEVICES=g), each running the selected
 experiments on its shard of items, and streams their progress lines.
 
-Experiments: env KV_EXPS, comma separated, from A,B1,B2 (first run, 2026-12-01) and
-C,D,E (stale-context, layer-split, pairwise-additive). Default: C,D,E.
+Experiments: env KV_EXPS, comma separated, from A,B1,B2 (first run, 2026-12-01),
+C,D,E (stale-context, layer-split, pairwise-additive) and F,G (the boundary of stale
+reuse; two measurement probes). Default: C,D,E. For the new ones: KV_EXPS=F,G.
+Sizes of F/G: env KV_N_F1 (per family), KV_F1_MAX_PAR, KV_N_F2, KV_N_F3 (per LongBench
+dataset), KV_N_G, KV_N_G_CAL, KV_G_KS, KV_G_RANKS, KV_G_CAL_TOK. F is sharded over both
+GPUs (F1, then F2, then F3); so is G1; G2 (calibration + 48 units) runs on worker 0 only.
 Sizes of C/D/E: env KV_N_C1, KV_N_C2, KV_N_C3, KV_C2_MAX_CTX, KV_N_D, KV_N_D_B2,
 KV_N_E_GRAPH, KV_N_E, KV_N_E_B2, KV_N_E_GATE, KV_N_E_GATE_PACKED, KV_N_E_DYN (defaults
 below; see README for the GPU estimate of each).
@@ -79,6 +83,17 @@ NEW_SIZES = {
     "--n-e-gate": ("KV_N_E_GATE", "24", "8"),
     "--n-e-gate-packed": ("KV_N_E_GATE_PACKED", "8", "4"),
     "--n-e-dyn": ("KV_N_E_DYN", "200", "6"),
+    # F: F1 per family (3 families); F2 and F3 per LongBench dataset (F2 x 6 conditions)
+    "--n-f1": ("KV_N_F1", "100", "4"),
+    "--f1-max-par": ("KV_F1_MAX_PAR", "10", "10"),
+    "--n-f2": ("KV_N_F2", "25", "1"),
+    "--n-f3": ("KV_N_F3", "25", "1"),
+    # G: test prompts (x 2 edit kinds), calibration prompts, top-k values, ranks
+    "--n-g": ("KV_N_G", "24", "3"),
+    "--n-g-cal": ("KV_N_G_CAL", "24", "3"),
+    "--g-ks": ("KV_G_KS", "8,32", "8,32"),
+    "--g-ranks": ("KV_G_RANKS", "64,128", "64,128"),
+    "--g-cal-tok": ("KV_G_CAL_TOK", "40", "40"),
 }
 
 
@@ -131,6 +146,8 @@ def summarize():
             return int(r.get("n_nonfinite", 0))
         if "conditions" in r:  # B1
             return sum(bool(a.get("nonfinite")) for c in r["conditions"].values() for a in c["arms"].values())
+        if "depths" in r:  # F3: one arm dict per chain depth
+            return sum(bool(a.get("nonfinite")) for d in r["depths"].values() for a in d["arms"].values())
         return sum(bool(a.get("nonfinite")) for a in r.get("arms", {}).values())
 
     nonfinite = 0

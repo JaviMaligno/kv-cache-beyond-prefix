@@ -105,21 +105,38 @@ def test_p2_winner_mask_and_ties():
 
 
 def test_p3_sparse_prefill_is_per_row(mw, prompts):
+    """The rule is per row: tiling the rows differently changes nothing. Splitting the
+    prefill into two calls is the same computation too, EXCEPT that hard top-k is
+    discontinuous: a k-th / (k+1)-th score pair one float32 ulp apart can flip with the
+    shape of the matmul, and then the logits move visibly. The test pins that down: at
+    layer 0 (identical inputs) every (head, row) whose winner set differs is such a tie."""
     prefix, ha, hb, chunks, suffix = prompts
     ctx = prefix + ha + chunks[0] + chunks[1]
-    seen = {}
-
-    def grab(li, info):
-        seen[li] = info
-
+    seen, seen17, part = {}, {}, {}
     one = KV.empty(mw, len(ctx) + len(suffix))
-    l1 = G.sparse_forward(mw, one, ctx + suffix, k=8, on_layer=grab)
-    two = KV.empty(mw, len(ctx) + len(suffix))
-    G.sparse_forward(mw, two, ctx, k=8, want_logits=False, row_chunk=17)
-    l2 = G.sparse_forward(mw, two, suffix, k=8)
-    d = (l1 - l2).abs().max().item()
-    print(f"\n[P3] sparse k=8, one call vs context + question: max|dlogit| = {d:.2e}")
+    l1 = G.sparse_forward(mw, one, ctx + suffix, k=8, on_layer=lambda li, info: seen.__setitem__(li, info))
+    til = KV.empty(mw, len(ctx) + len(suffix))
+    l17 = G.sparse_forward(mw, til, ctx + suffix, k=8, row_chunk=17, on_layer=lambda li, info: seen17.__setitem__(li, info))
+    d = (l1 - l17).abs().max().item()
+    print(f"\n[P3] sparse k=8, rows tiled by 512 vs by 17: max|dlogit| = {d:.2e}")
     assert d < LOGIT_TOL
+    assert torch.equal(torch.sort(seen[0]["kidx"], -1).values, torch.sort(seen17[0]["kidx"], -1).values)
+
+    two = KV.empty(mw, len(ctx) + len(suffix))
+    part_c = {}
+    G.sparse_forward(mw, two, ctx, k=8, want_logits=False, on_layer=lambda li, info: part_c.__setitem__(li, info))
+    l2 = G.sparse_forward(mw, two, suffix, k=8, on_layer=lambda li, info: part.__setitem__(li, info))
+    a = torch.sort(seen[0]["kidx"], -1).values
+    b = torch.sort(torch.cat([part_c[0]["kidx"], part[0]["kidx"]], 1), -1).values
+    flips = (a != b).any(-1)
+    kth2 = torch.cat([part_c[0]["kth"], part[0]["kth"]], 1)
+    gap = (seen[0]["kth"] - kth2).abs() / seen[0]["kth"].abs().clamp_min(1e-6)
+    d2 = (l1 - l2).abs().max().item()
+    print(f"[P3] one call vs context + question: {int(flips.sum())} of {flips.numel()} (head, row) winner sets differ at "
+          f"layer 0, all at a relative k-th score gap <= {float(gap[flips].max()) if bool(flips.any()) else 0.0:.1e}; "
+          f"max|dlogit| = {d2:.2e}")
+    assert int(flips.sum()) <= 3 and (not bool(flips.any()) or float(gap[flips].max()) < 1e-6)
+    assert d2 < LOGIT_TOL or bool(flips.any()), "a logit difference needs a flipped tie to explain it"
     T = len(ctx) + len(suffix)
     for li in (0, mw.n_layers - 1):
         info = seen[li]
