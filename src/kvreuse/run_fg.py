@@ -37,7 +37,8 @@ G2_MODES = ("frozen",)   # + one closed-loop arm per rank
 # ----------------------------------------------------------------------------
 
 def run_f1(mw, args, path, tag):
-    items = _shard(load_f1(mw.tokenizer, n_per_family=args.n_f1, max_par=args.f1_max_par), args.shard, args.nshards)
+    items = _shard(load_f1(mw.tokenizer, n_per_family=args.n_f1, max_par=args.f1_max_par,
+                           families=args.f1_families.split(",")), args.shard, args.nshards)
     key = lambda it: f"F1/{it['meta']['family']}/{it['meta']['id']}"
     done = _done_keys(path)
     todo = [it for it in items if key(it) not in done]

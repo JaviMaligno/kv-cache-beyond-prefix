@@ -46,15 +46,19 @@ F1, edits the later text DEPENDS on. Three families, one item = two calls that d
           number for their entity (X and Y, real HotpotQA paragraphs); a memo AFTER them
           uses the code name; the question asks the shelf number of the code name.
           The edit swaps X for Y. Old and new answers are both in the passages.
-  rule    a note before the passages sets a threshold ("an invoice above N dollars
-          counts as large"); a passage states one invoice amount; the question asks
-          large or small. The edit moves N across the amount. Both directions
-          (large->small, small->large), alternating.
-  coref   NO header: an EARLY PASSAGE names a person ("The team lead for this quarter
-          is X"); a later passage refers back to it without the name ("The team lead
-          named in the staff note above flew to C on W"); the question asks who flew.
+  unit    a note before the passages says which of two currencies counts ("The amount
+          that counts is the one in euros"); a passage states one invoice with both
+          amounts; the question asks the amount "in the currency that counts". The edit
+          swaps the currency. Both directions (euros->dollars, dollars->euros = first ->
+          second amount and back), alternating. [Amended, see the end: the family
+          registered first was a threshold rule.]
+  coref   NO header: an EARLY PASSAGE names a person ("This quarter's team lead is X");
+          a later passage refers back to it without the name ("On W the team lead named
+          in the staff note above flew to C"); the question asks which person flew.
           The edit swaps the name. The old name is NOWHERE in call 2's text: it can
           only come out of the reused K/V. Passages before the staff note are exact.
+          0, 1 or 3 real paragraphs between the two, cycling. [Wording and distances
+          amended, see the end.]
   Arms (all answer call 2): full, old (call 1's own cache and block), stale,
   stale_blend5, stale_blend15, stale_sel5.
   VALIDITY per family: an item is a valid pair iff full answers NEW and old answers OLD
@@ -73,8 +77,9 @@ F1, edits the later text DEPENDS on. Three families, one item = two calls that d
   Where the 5 % budget goes: the share of selected tokens that fall inside the
   dependent passages (memo and entity passages / invoice / travel log), against those
   passages' share of the reused tokens; overlap of stale_sel5's and stale_blend5's sets.
-  Intrinsic-preference checks: rule per direction; alias split by which entity's
-  passage comes first; coref has none (names are random). Secondary: coref with the
+  Intrinsic-preference checks: unit per direction; alias split by which entity's
+  passage comes first; coref has none (names are random) and is split by the distance
+  between the staff note and the travel log instead. Secondary: coref with the
   lenient name label (any first/last name token), as in C2. KL(full || arm) on the
   first token and same-text rate for every arm, as descriptive distance.
 
@@ -169,6 +174,35 @@ G2, MLP response reconstruction (IDEAS.md idea 3). g(x) = SiLU(W_gate x) * (W_up
   document reference, a match with blend15 and a measured warm TTFT, none of which is
   built. The reference is the previous call, not "the passage after its instruction
   alone" as in IDEAS.md: this is the stale-reuse setting, a smaller context change.
+
+AMENDMENT of 2026-12-02, F1's families only, before any GPU run and AFTER the following
+had been seen on Qwen2.5-0.5B (CPU, fp32). Everything else above is unchanged.
+  (1) A probe of F1 as first registered, ALL arms, stopped after 18 items (6 per
+      family, 6 real paragraphs): valid pairs alias 2/6, threshold rule 0/6 (the model
+      answers "large" whatever the note says), coref 0/6 (it names a person from a
+      real paragraph, or rambles into the 16-token cap). So the stale arms HAVE been
+      seen on two valid pairs, both alias: stale, stale_blend5, stale_blend15 and
+      stale_sel5 all answered the OLD shelf number in both; none of the 5 % selections
+      fell in the dependent passages (their share of the reused tokens: 0.33-0.41);
+      stale_sel5 and stale_blend5 picked the same tokens (overlap 0.97-1.00, 18 items).
+  (2) Validity-only checks (TRUE computations full and old; no stale arm), 6-8 items
+      per wording: threshold as over/under 0/6, as yes/no 0/8 (constant answers); a
+      routing rule (stamp colour -> office) 0/8; unit rule, first wording 0/8 (always
+      the first amount), with a question that points at the note 0/8 (it answers the
+      currency NAME, and follows the note 8/8 doing so), final wording 4/8; coref with
+      "full name only" 1/6, reworded 1/6, reworded with 0-1 paragraphs between the
+      staff note and the travel log 5/8; alias with "give the number only" 0/8 (it
+      answers single digits), so alias keeps its first wording.
+  What changed because of it: the threshold family is replaced by ``unit`` in the
+  default run (the threshold builder stays as the optional family ``rule``, flag
+  --f1-families); coref has the reworded note, log and question and the distances 0 / 1
+  / 3 instead of "at least 2"; answers may be 24 tokens instead of 16. The arms, the
+  validity rule, the leak statistic, its bands and the repair reading are as registered.
+  What this means for reading F1: the families were tuned for VALIDITY on a model six
+  times smaller than the one of the run, and alias, the only one with leaks seen so
+  far, is below the 50 % usability line on that small model (2/6). Whether the 3B
+  model's true computations follow the edited block is not known; the README gives a
+  five-minute validity check to run on the GPU before the full F1.
 """
 
 from __future__ import annotations

@@ -8,7 +8,7 @@ experiments on its shard of items, and streams their progress lines.
 Experiments: env KV_EXPS, comma separated, from A,B1,B2 (first run, 2026-12-01),
 C,D,E (stale-context, layer-split, pairwise-additive) and F,G (the boundary of stale
 reuse; two measurement probes). Default: C,D,E. For the new ones: KV_EXPS=F,G.
-Sizes of F/G: env KV_N_F1 (per family), KV_F1_MAX_PAR, KV_N_F2, KV_N_F3 (per LongBench
+Sizes of F/G: env KV_N_F1 (per family), KV_F1_FAMILIES, KV_F1_MAX_PAR, KV_N_F2, KV_N_F3 (per LongBench
 dataset), KV_N_G, KV_N_G_CAL, KV_G_KS, KV_G_RANKS, KV_G_CAL_TOK. F is sharded over both
 GPUs (F1, then F2, then F3); so is G1; G2 (calibration + 48 units) runs on worker 0 only.
 Sizes of C/D/E: env KV_N_C1, KV_N_C2, KV_N_C3, KV_C2_MAX_CTX, KV_N_D, KV_N_D_B2,
@@ -86,6 +86,7 @@ NEW_SIZES = {
     # F: F1 per family (3 families); F2 and F3 per LongBench dataset (F2 x 6 conditions)
     "--n-f1": ("KV_N_F1", "100", "4"),
     "--f1-max-par": ("KV_F1_MAX_PAR", "10", "10"),
+    "--f1-families": ("KV_F1_FAMILIES", "alias,unit,coref", "alias,unit,coref"),
     "--n-f2": ("KV_N_F2", "25", "1"),
     "--n-f3": ("KV_N_F3", "25", "1"),
     # G: test prompts (x 2 edit kinds), calibration prompts, top-k values, ranks

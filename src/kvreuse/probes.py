@@ -291,7 +291,7 @@ def fit_basis(dG: torch.Tensor, W_down: torch.Tensor, ranks=(64, 128)) -> dict:
     import scipy.linalg
 
     X = dG.double().cpu()
-    W = W_down.detach().double().cpu()
+    W = W_down.detach().cpu().double()
     w, V = torch.linalg.eigh(X @ X.T)
     order = torch.argsort(w, descending=True)
     w, V = w[order].clamp_min(0), V[:, order]
@@ -337,7 +337,7 @@ def _true_forward(mw: ModelWrap, ids, fn):
 def collect_dg(mw: ModelWrap, ids_old, ids_new, rows) -> list:
     """Per layer, g(new) - g(old) at ``rows`` in the two TRUE computations: float32
     [len(rows), I] on the CPU."""
-    rows = torch.as_tensor(rows, dtype=torch.long)
+    rows = torch.as_tensor(rows, dtype=torch.long).to(mw.device)
     got = {}
     _true_forward(mw, ids_old, lambda li, x, g, y: got.__setitem__(li, g[0, rows].float().cpu()))
     old = [got[li] for li in range(mw.n_layers)]
@@ -361,7 +361,7 @@ class MlpRef:
 def mlp_reference(mw: ModelWrap, ids_old, rows, bases: list) -> MlpRef:
     """The reference a cache would hold: y0 and g0[S] of ``rows`` in the true
     computation of the OLD prompt. g0[S] is evaluated with ``mlp_g_thin``, as on a hit."""
-    rows = torch.as_tensor(rows, dtype=torch.long)
+    rows = torch.as_tensor(rows, dtype=torch.long).to(mw.device)
     y0, g0 = {}, {r: {} for r in bases[0]}
     layers = mw.model.model.layers
 
@@ -382,7 +382,7 @@ def mlp_open_loop(mw: ModelWrap, ids_new, rows, ref: MlpRef, bases: list, groups
     B (g[S] - g0[S])|^2}, ``oracle`` {r: residual of the least-squares fit of y - y0 in
     span(W_down U)}. ``groups``: {name: bool mask over rows} adds the same sums over a
     subset under ``by[name]``."""
-    rows = torch.as_tensor(rows, dtype=torch.long)
+    rows = torch.as_tensor(rows, dtype=torch.long).to(mw.device)
     layers = mw.model.model.layers
     out = {}
     groups = groups or {}
@@ -397,7 +397,7 @@ def mlp_open_loop(mw: ModelWrap, ids_new, rows, ref: MlpRef, bases: list, groups
             per["oracle"][r] = (oracle_residual(d, b.Q) ** 2).sum(-1)
 
         def tot(mask=None):
-            f = lambda v: float(v.sum() if mask is None else v[mask.to(v.device)].sum())
+            f = lambda v: float(v.sum() if mask is None else v[mask.to(v.device)].sum())   # noqa: E731
             return {"norm": f(per["norm"]), "frozen": f(per["frozen"]),
                     "recon": {r: f(v) for r, v in per["recon"].items()},
                     "oracle": {r: f(v) for r, v in per["oracle"].items()}}

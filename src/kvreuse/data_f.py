@@ -22,7 +22,8 @@ from .prompts import QA_HEAD, QA_TAIL, enc, template_halves
 # F1: edits the later text depends on
 # ----------------------------------------------------------------------------
 
-F1_FAMILIES = ["alias", "rule", "coref"]
+F1_FAMILIES = ["alias", "unit", "coref"]
+F1_OPTIONAL = ["rule"]   # threshold rule: the 0.5B model ignores it (0/20 valid pairs); not in the default run
 F_HEAD = (
     "Answer the question based on the given passages and on the note that comes before them. "
     "Only give me the answer and do not output any other words.\n\nThe note comes first, then the passages.\n\n"
@@ -47,9 +48,14 @@ RULE_NOTE = ('Note: in these passages, an invoice above {n} dollars counts as "l
              'as "small".\n\n')
 RULE_PASSAGE = "Invoice record\nThe invoice from {company} was for {amount} dollars.\n\n"
 RULE_Q = "Is the invoice from {company} large or small? Answer with one word, large or small."
-COREF_NOTE = "Staff note\nThe team lead for this quarter is {name}.\n\n"
-COREF_LOG = "Travel log\nThe team lead named in the staff note above flew to {city} on {weekday}.\n\n"
-COREF_Q = "Who flew to {city} on {weekday}? Give the full name."
+UNIT_NOTE = ("Note: in these passages, every invoice lists two amounts. The amount that counts is the one in "
+             "{unit}.\n\n")
+UNIT_PASSAGE = "Invoice record\nThe invoice from {company} was for {a} euros, which is {b} dollars.\n\n"
+UNIT_Q = "How much was the invoice from {company}, in the currency that counts? Give the number only."
+COREF_GAPS = (0, 1, 3)   # real paragraphs between the staff note and the travel log, cycling by item
+COREF_NOTE = "Staff note\nThis quarter's team lead is {name}.\n\n"
+COREF_LOG = "Travel log\nOn {weekday} the team lead named in the staff note above flew to {city}.\n\n"
+COREF_Q = "Which person flew to {city} on {weekday}? Answer with the full name only."
 
 _TITLE_OK = re.compile(r"[A-Za-z][A-Za-z0-9 .'\-]{2,40}")
 
@@ -74,19 +80,20 @@ def _spans(chunks, idxs):
     return out
 
 
-def load_f1(tok, n_per_family=100, max_par=10, max_ctx=2000, seed=0):
-    """F1 items, families cycling alias, rule, coref (see ``analyze_fg`` for the design).
+def load_f1(tok, n_per_family=100, max_par=10, max_ctx=2000, seed=0, families=None):
+    """F1 items, families cycling alias, unit, coref (see ``analyze_fg`` for the design).
     Real text: the paragraphs of one HotpotQA-distractor question (at most ``max_par``,
     in the dataset's order), one chunk per paragraph. Synthetic text: the note, the fact
     sentences, the memo / invoice / staff note / travel log. Every checked value (shelf
     numbers, names, city, company, code name) is absent from the real text."""
     rows, order = _hotpot_rows(f"f1-{seed}")
     head, tail = template_halves(tok)
-    items, count = [], {f: 0 for f in F1_FAMILIES}
+    families = list(families or F1_FAMILIES)
+    items, count = [], {f: 0 for f in families}
     for ri in order:
-        if len(items) >= n_per_family * len(F1_FAMILIES):
+        if len(items) >= n_per_family * len(families):
             break
-        fam = F1_FAMILIES[len(items) % len(F1_FAMILIES)]
+        fam = families[len(items) % len(families)]
         r = rows[ri]
         titles = list(r["context"]["title"])[:max_par]
         if len(titles) < 5 or len(set(titles)) != len(titles):
@@ -147,7 +154,30 @@ def load_f1(tok, n_per_family=100, max_par=10, max_ctx=2000, seed=0):
                          "value_old": "large" if to_small else "small", "value_new": "small" if to_small else "large",
                          "direction": "large->small" if to_small else "small->large",
                          "dep_spans": _spans(chunks, {at})})
+        elif fam == "unit":
+            company = next((c for c in rng.sample(COMPANIES, len(COMPANIES)) if absent(c)), None)
+            amounts = []
+            while len(amounts) < 2:
+                a = str(rng.randrange(1000, 10000))
+                if absent(a) and a not in amounts:
+                    amounts.append(a)
+            if company is None:
+                continue
+            at = rng.randrange(1, len(paras) + 1)
+            paras.insert(at, UNIT_PASSAGE.format(company=company, a=amounts[0], b=amounts[1]))
+            chunks = [enc(tok, p) for p in paras]
+            to_dollars = i % 2 == 0                                  # even: euros -> dollars (first -> second amount)
+            u_old, u_new = ("euros", "dollars") if to_dollars else ("dollars", "euros")
+            pre = enc(tok, head + F_HEAD)
+            b_old, b_new = enc(tok, UNIT_NOTE.format(unit=u_old)), enc(tok, UNIT_NOTE.format(unit=u_new))
+            q = UNIT_Q.format(company=company)
+            suffix = enc(tok, F_TAIL.format(q=q) + tail)
+            post = chunks
+            meta.update({"company": company, "euros": amounts[0], "dollars": amounts[1],
+                         "value_old": amounts[0 if to_dollars else 1], "value_new": amounts[1 if to_dollars else 0],
+                         "direction": f"{u_old}->{u_new}", "dep_spans": _spans(chunks, {at})})
         else:
+            assert fam == "coref", fam
             city = next((c for c in rng.sample(CITIES, len(CITIES)) if absent(c)), None)
             names = []
             for _ in range(200):
@@ -159,8 +189,9 @@ def load_f1(tok, n_per_family=100, max_par=10, max_ctx=2000, seed=0):
             if city is None or len(names) < 2:
                 continue
             weekday = rng.choice(WEEKDAYS)
+            gap = COREF_GAPS[i % len(COREF_GAPS)]
             e = rng.randrange(0, 2)                                  # 0 or 1 real paragraphs before the staff note
-            lg = rng.randrange(e + 2, len(paras) + 1)                # at least two real paragraphs in between
+            lg = min(e + gap, len(paras))
             old_n, new_n = (" ".join(n) for n in names)
             before, between, after = paras[:e], paras[e:lg], paras[lg:]
             post_txt = between + [COREF_LOG.format(city=city, weekday=weekday)] + after
@@ -171,7 +202,7 @@ def load_f1(tok, n_per_family=100, max_par=10, max_ctx=2000, seed=0):
             q = COREF_Q.format(city=city, weekday=weekday)
             suffix = enc(tok, QA_TAIL.format(q=q) + tail)
             meta.update({"city": city, "weekday": weekday, "value_old": old_n, "value_new": new_n,
-                         "direction": "name", "passages_before": e, "passages_between": lg - e,
+                         "direction": f"gap {lg - e}", "passages_before": e, "passages_between": lg - e,
                          "dep_spans": _spans(post, {len(between)})})
         prefix_len = len(enc(tok, head + (QA_HEAD if fam == "coref" else F_HEAD)))
         n_ctx = len(pre) + len(b_new) + sum(len(c) for c in post)

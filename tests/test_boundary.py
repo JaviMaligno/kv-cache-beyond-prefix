@@ -17,6 +17,7 @@ What each check can catch:
 * F5: the chained blend carries its repaired tokens forward (it is NOT the one-step
   blend from call 0), and its first step is the existing ``stale_blend``.
 * F6-F8: the item builders (dependent-edit families, size x position sweep, chains).
+  F6 was updated on 2026-12-02 when the families were redesigned (see analyze_fg, AMENDMENT).
 """
 
 import math
@@ -248,7 +249,7 @@ def test_f6_dependent_edit_items(mw):
     assert [it["meta"]["family"] for it in items] == [f for _ in range(4) for f in F1_FAMILIES]
     assert items == load_f1(tok, n_per_family=4, max_par=5), "deterministic"
     assert [it["meta"]["id"] for it in load_f1(tok, n_per_family=2, max_par=5)] == [it["meta"]["id"] for it in items[:6]]
-    dirs = set()
+    dirs, gaps = set(), set()
     for it in items:
         m = it["meta"]
         old, new, post = _text(tok, it["b_old"]), _text(tok, it["b_new"]), _text(tok, [t for c in it["post"] for t in c])
@@ -262,13 +263,13 @@ def test_f6_dependent_edit_items(mw):
             assert m["entity_old"] in old and m["entity_new"] in new and m["entity_old"] != m["entity_new"]
             assert post.count(m["value_old"]) == 1 and post.count(m["value_new"]) == 1
             assert m["value_old"] not in old + new + q and m["value_new"] not in old + new + q
-        elif m["family"] == "rule":
-            assert {m["value_old"], m["value_new"]} == {"large", "small"}
-            lo, hi, amt = m["threshold_low"], m["threshold_high"], m["amount"]
-            assert lo < amt < hi and str(amt) in post and m["company"] in post and m["company"] in q
-            assert (f"above {lo} dollars" in old) != (f"above {lo} dollars" in new)
-            assert (f"above {hi} dollars" in old) != (f"above {hi} dollars" in new)
-            assert (m["value_new"] == "large") == (f"above {lo} dollars" in new)
+        elif m["family"] == "unit":
+            # one invoice, two amounts in the passage; the note says which currency counts
+            assert {m["value_old"], m["value_new"]} == {m["euros"], m["dollars"]}
+            assert f"{m['euros']} euros" in post and f"{m['dollars']} dollars" in post
+            assert m["company"] in post and m["company"] in q and m["value_new"] not in old + new + q
+            u_old, u_new = m["direction"].split("->")
+            assert u_old in old and u_new in new and u_old not in new and m[u_new] == m["value_new"]
             dirs.add(m["direction"])
         else:
             # the name is ONLY in the edited early passage; a later passage refers back to it
@@ -277,12 +278,22 @@ def test_f6_dependent_edit_items(mw):
             assert not set(m["value_old"].split()) & set(m["value_new"].split())
             assert "named in the staff note above" in post and m["city"] in post and m["city"] in q
             assert it["pre"][: len(it["prefix"])] == it["prefix"]
+            gaps.add(m["passages_between"])
+            log = tok.decode(it["post"][m["passages_between"]])
+            assert log.startswith("Travel log") and m["direction"] == f"gap {m['passages_between']}"
         for a, b in m["dep_spans"]:
             assert 0 <= a < b <= sum(len(c) for c in it["post"])
         from kvreuse.methods import leak_label
         assert leak_label(m["value_new"], m["value_new"], m["value_old"]) == "new"
         assert leak_label(f"{m['value_old']} and {m['value_new']}", m["value_new"], m["value_old"]) == "both"
-    assert dirs == {"large->small", "small->large"}
+    assert dirs == {"euros->dollars", "dollars->euros"} and gaps == {0, 1, 3}
+    rule = load_f1(tok, n_per_family=2, max_par=5, families=["rule"])      # optional threshold family
+    for it in rule:
+        m, old, new = it["meta"], _text(tok, it["b_old"]), _text(tok, it["b_new"])
+        assert m["threshold_low"] < m["amount"] < m["threshold_high"]
+        assert (m["value_new"] == "large") == (f"above {m['threshold_low']} dollars" in new)
+        assert (f"above {m['threshold_low']} dollars" in old) != (f"above {m['threshold_low']} dollars" in new)
+    assert {it["meta"]["direction"] for it in rule} == {"large->small", "small->large"}
     print(f"\n[F6] {len(items)} items; context tokens "
           f"{sorted(len(it['pre']) + sum(len(c) for c in it['post']) for it in items)}")
     it = items[0]

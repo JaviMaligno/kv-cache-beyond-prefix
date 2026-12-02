@@ -243,7 +243,8 @@ def main(argv=None):
     # Experiments F, G (run_fg.py). 0 skips a part.
     ap.add_argument("--n-f1", type=int, default=100, help="F1 dependent-edit items PER FAMILY (alias, rule, coref)")
     ap.add_argument("--f1-max-par", type=int, default=10, help="F1: real paragraphs per item")
-    ap.add_argument("--f1-max-new", type=int, default=16, help="F1: answers are a number, a word or a name")
+    ap.add_argument("--f1-max-new", type=int, default=24, help="F1: answers are a number or a name")
+    ap.add_argument("--f1-families", default="alias,unit,coref", help="F1 families (optional extra: rule)")
     ap.add_argument("--n-f2", type=int, default=25, help="F2 questions per LongBench dataset (x 6 conditions)")
     ap.add_argument("--n-f3", type=int, default=25, help="F3 chained-edit items per LongBench dataset")
     ap.add_argument("--n-g", type=int, default=24, help="G test prompts (x 2 edit kinds)")
