@@ -45,6 +45,13 @@ def test_smoke_new_experiments_and_resume(tmp_path):
             assert all(a["label"] in ("new", "old", "both", "neither") for a in r["arms"].values())
         if r["part"] == "C2":
             assert r["value_old"] != r["value_new"]
+            assert all("label_lenient" in a for a in r["arms"].values())
+            assert ("name_tokens" in full) == (r["family"] == "name")
+        if r["part"] == "C3":
+            dflt = r["arms"]["default"]
+            assert dflt["format"] in ("short", "sentence", "upper", "lower", "neither") and r["header_default"]
+            if r["family"] == "length":
+                assert all(len(a.split()) <= 2 for a in r["answers"])
         print(f"\n[smoke C] {r['key']}: shift {r['shift']:+d}, recomputed {st['frac_recomputed']:.3f}, "
               f"KL stale {st['kl_full']:.2e} old {r['arms']['old']['kl_full']:.2e}, "
               + (f"F1 full {full['f1']:.2f} stale {st['f1']:.2f}" if r["part"] == "C1"
@@ -57,7 +64,8 @@ def test_smoke_new_experiments_and_resume(tmp_path):
     for r in qa:
         arms = r["arms"]
         splits = sorted((a for a in arms if a.startswith("split") and "b" not in a), key=lambda a: int(a[5:]))
-        assert len(splits) == 5
+        assert len(splits) == 5 and "shared_blend15" in arms
+        assert abs(arms["shared_blend15"]["flops_frac"] - arms["blend15"]["flops_frac"]) < 1e-9
         fl = [arms[a]["flops_frac"] for a in splits]
         assert fl == sorted(fl, reverse=True) and 0 < fl[-1] < fl[0] < 1
         k = int(splits[0][5:])
@@ -74,10 +82,16 @@ def test_smoke_new_experiments_and_resume(tmp_path):
     assert len(g) == 1 and len(ea) == 2 and sorted(r["arm"] for r in eb) == sorted(E_ARMS)
     m = g[0]["n_passages"]
     assert all((g[0]["scores"][i][j] is None) == (i == j) for i in range(m) for j in range(m))
-    assert g[0]["pairs"]["n_adj"] == m * (m - 1) and g[0]["pairs"]["n_tg"] == m * (m - 1) // 2
+    for f in ("scores_raw", "scores_gap"):
+        assert all((g[0][f][i][j] is None) == (i == j) for i in range(m) for j in range(m))
+    assert all((g[0]["scores_tg"][i][j] is None) == (j >= i) for i in range(m) for j in range(m))
+    pr = g[0]["pairs"]
+    assert pr["n_adj"] == pr["n_gap"] == pr["n_order_free"] == m * (m - 1) and pr["n_tg"] == m * (m - 1) // 2
+    assert pr["n_used"] == m * (m - 1) // 2 and pr["storage_copies_all"] == m - 1
     for r in g + ea:
         assert set(r["arms"]) == set(E_ARMS)
-        assert {"base", "all", "mean", "top1", "top2", "oracle1", "base_tg", "all_tg"} <= set(r["resid"])
+        assert {"base", "all", "mean", "top1", "top2", "gap", "c_all", "c_mean", "c_top1", "cg_all", "oracle1",
+                "base_tg", "all_tg", "mean_tg", "top1_tg", "top2_tg", "oracle1_tg"} == set(r["resid"])
         mean = lambda v: sum(r["resid"][v]["v"]) / len(r["resid"][v]["v"])
         assert mean("oracle1") <= mean("top1") + 1e-9
         print(f"[smoke E] {r['key']}: V residual " + ", ".join(f"{v} {mean(v):.3f}" for v in r["resid"])
@@ -89,7 +103,15 @@ def test_smoke_new_experiments_and_resume(tmp_path):
     report(res)
     assert res["C"]["C1"]["primary"] or res["C"]["C1"]["all"]
     assert res["C"]["C2"]["pooled"]["n"] == 3 and res["C"]["C3"]["pooled"]["n"] == 2
-    assert res["D"]["A"] and res["D"]["B2"]["pooled"] and res["D"]["B2_vs_shared"]
+    assert res["D"]["A"] and res["D"]["B2"]["pooled"] and res["D"]["B2_vs_shared"] and res["D"]["B2_vs_token_dial"]
+    prim = [k for k, v in res["D"]["contrasts"].items() if v["primary"]]
+    assert len(prim) <= 1 and all(k.endswith("- shared_blend15") for k in prim)
+    c3 = res["C"]["C3"]
+    assert any("->" in k for k in c3) and "stale_leak_beyond_default" in c3["pooled"]
+    assert "stale_lenient" in res["C"]["C2"]["pooled"]
+    gp = res["E"]["G"]["gold_pair"]
+    assert {"content", "raw", "gap_only", "length_baselines"} <= set(gp) and "centred" in gp["content"]
+    assert res["E"]["G"]["resid"]["offline"]["pairs_order_free_mean"] == m * (m - 1)
     assert res["E"]["G"]["gold_pair"]["n"] == 1 and res["E"]["A"]["resid"]["n"] == 2 and res["E"]["B2"]["resid"]
     assert not res["A"] and not res["B1"] and not res["B2"]   # old experiments untouched by these shards
 

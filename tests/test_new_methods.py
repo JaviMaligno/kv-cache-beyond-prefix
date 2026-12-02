@@ -10,8 +10,13 @@ What each check can catch:
 * D1-D4: re-entering the stack at layer k. D1 (k=0) and D2 (k=L) are the two ends;
   D3 re-enters mid-stack where the stored hidden states are exact (one chunk right
   after the prefix); D4 checks which layers of a two-chunk cache change.
-* E1-E5: the delta algebra. E1: with two passages base + delta IS the in-context K/V;
-  E3: rotation is linear, so rotate/subtract commute and R(-d) undoes R(d).
+* E1-E6: the delta algebra. E1: with two passages base + delta IS the in-context K/V;
+  E2: the raw delta splits into a positional (gap-only) and a content part;
+  E3: rotation is linear, so rotate/subtract commute and R(-d) undoes R(d);
+  E6: four passages against HF's own forward with explicit position_ids (true-gap
+  pairs with predecessors that do not start at the prefix, the gap-only control), the
+  top-k ORDER, and the linear identities between variants.
+* D6: the token dial on the shared base (``shared_blend``).
 """
 
 import os
@@ -31,6 +36,8 @@ P1 = ("Passage 1:\nGates v. Collier\nGates v. Collier was a case decided in fede
       "that ended the trusty system at Mississippi State Penitentiary and the abuse of inmates.\n")
 P2 = ("Passage 2:\nMiller v. California\nMiller v. California was a landmark decision of the US "
       "Supreme Court in 1973 that redefined its definition of obscenity.\n")
+P4 = ("Passage 4:\nBrown v. Board of Education\nBrown v. Board of Education was a 1954 decision of the US "
+      "Supreme Court that ruled racial segregation in public schools unconstitutional.\n")
 P3 = ("Passage 3:\nRoe v. Wade\nRoe v. Wade was a decision of the US Supreme Court in 1973 on "
       "the constitutional right to abortion.\n")
 Q = QA_TAIL.format(q="Which case was decided first, Miller v. California or Gates v. Collier?")
@@ -261,6 +268,36 @@ def test_d5_split_blend(mw):
     assert abs(b15.flops_frac - (n + (L - k - 1) * len(sel)) / (L * n)) < 1e-9
 
 
+def test_d6_shared_blend_token_dial(mw):
+    """Token dial on the SAME base as the split arms: shared encodings + the blend
+    arm's selection. r = 100 % recomputes everything (= full); at 15 % the unselected
+    rows keep the shared K/V above the selection layer."""
+    parts = _parts(mw, [P1, P2, P3])
+    enc = Encodings(mw, parts)
+    L, P, E = mw.n_layers, len(parts.prefix), parts.ctx_end
+    n = E - P
+    full = prepare_context(mw, parts, enc, "full")
+    sh = prepare_context(mw, parts, enc, "shared").cache
+    allb = M.prepare_shared_blend(mw, parts, enc, 1.0)
+    b15 = M.prepare_shared_blend(mw, parts, enc, 0.15)
+    old = prepare_context(mw, parts, enc, "blend15")
+    d = (_logits(mw, full.cache, parts) - _logits(mw, allb.cache, parts)).abs().max().item()
+    sel = set(b15.selected)
+    uns = [i for i in range(P, E) if i not in sel]
+    later = range(BLEND_LAYER + 1, L)
+    keep = max(max((b15.cache.k[l][:, :, uns] - sh.k[l][:, :, uns]).abs().max().item(),
+                   (b15.cache.v[l][:, :, uns] - sh.v[l][:, :, uns]).abs().max().item()) for l in later)
+    low = _max_kv_diff(b15.cache, full.cache, 0, E, layers=range(BLEND_LAYER + 1))
+    print(f"\n[D6] shared_blend100 vs full: max|dlogit| = {d:.2e}; shared_blend15 selected {len(sel)} of {n}, "
+          f"flops {b15.flops_frac:.3f} (blend15 on the rerot base: {old.flops_frac:.3f}, {len(old.selected)} "
+          f"selected); unselected rows vs shared above layer {BLEND_LAYER}: {keep:.1e}; layers <= {BLEND_LAYER} "
+          f"vs full: {low:.1e}")
+    assert d < LOGIT_TOL and keep == 0.0 and low < 1e-4
+    assert len(sel) == len(old.selected) == -(-15 * n // 100)
+    assert abs(b15.flops_frac - old.flops_frac) < 1e-9
+    assert M.parse_shared_blend("shared_blend15") == 0.15 and M.parse_shared_blend("blend15") is None
+
+
 # ----------------------------------------------------------------------------
 # E: pairwise-additive deltas
 # ----------------------------------------------------------------------------
@@ -295,20 +332,29 @@ def test_e1_two_passages_base_plus_delta_is_exact(mw):
         assert add.n_pairs == 1
 
 
-def test_e2_unrelated_predecessor_gives_a_smaller_delta(mw):
+def test_e2_content_delta_vs_positional_term(mw):
     """The dependent passage ('She married Pierre...') after the passage it refers to
-    vs after an unrelated one."""
-    tok = mw.tokenizer
+    vs after an unrelated one. The RAW delta also contains what moving the passage
+    len(j) positions away from the prefix does with nothing in between (gap-only
+    control); the CONTENT delta is the pair minus that control."""
     out = {}
     for name, first in (("related", REL), ("unrelated", UNREL)):
         parts = _parts(mw, [first, DEP])
         enc = Encodings(mw, parts)
         add = M.additive_kv(mw, parts, enc)
-        out[name] = add.scores[1][0]
-    print(f"\n[E2] relative value-delta norm of the dependent passage: after the related passage "
-          f"{out['related']:.4f}, after an unrelated one {out['unrelated']:.4f} "
-          f"(ratio {out['related'] / out['unrelated']:.2f})")
-    assert 0 < out["unrelated"] < out["related"]
+        nog = M.additive_kv(mw, parts, enc, gap_control=False)
+        out[name] = (add.scores_raw[1][0], add.scores_gap[1][0], add.scores[1][0], len(parts.chunks[0]))
+        assert nog.scores[1][0] == add.scores_raw[1][0] and nog.scores_gap is None and nog.n_gap == 0
+        assert add.n_pairs == 1 and add.n_gap == 1
+    for name, (raw, gapo, content, nj) in out.items():
+        print(f"\n[E2] dependent passage after the {name} passage ({nj} tokens): relative value-delta norm "
+              f"raw {raw:.4f} | gap-only (no predecessor, moved {nj} positions) {gapo:.4f} "
+              f"({gapo / raw:.0%} of raw) | content {content:.4f}")
+    r, u = out["related"], out["unrelated"]
+    print(f"[E2] unrelated / related: raw {u[0] / r[0]:.2f}, content {u[2] / r[2]:.2f}")
+    assert 0 < u[0] < r[0]            # raw, as before
+    assert 0 < u[2] < r[2]            # content: the related predecessor still moves it more
+    assert r[1] > 0.3 * r[0] and u[1] > 0.3 * u[0]   # the positional term is a large part of the raw delta
 
 
 def test_e3_rotation_is_linear_and_invertible(mw):
@@ -352,13 +398,15 @@ def test_e4_three_passages_variants(mw):
         assert c.length == E and all(torch.isfinite(x).all() for x in c.k + c.v)
         assert _max_kv_diff(c, full.cache, 0, s2) < 1e-4, v          # prefix + chunk 1 exact
     # chunk 2 has one predecessor: every variant is base + that one delta = exact
-    for v in ("all", "top1", "top2", "mean"):
+    for v in ("all", "top1", "top2", "mean", "cg_all"):
         assert _max_kv_diff(add.caches[v], full.cache, s2, s3) < 2e-4, v
+    for v in ("all", "top1", "top2", "mean"):
+        assert _max_kv_diff(tg.caches[v], full.cache, s2, s3) < 2e-4, v
     # chunk 3 has two: top2 == all, top1 != all, mean = base + half the sum
     assert _max_kv_diff(add.caches["top2"], add.caches["all"], s3, E) < 1e-5
     assert _max_kv_diff(add.caches["top1"], add.caches["all"], s3, E) > 1e-4
     m = len(parts.chunks)
-    assert add.n_pairs == m * (m - 1) and tg.n_pairs == m * (m - 1) // 2
+    assert add.n_pairs == add.n_gap == m * (m - 1) and tg.n_pairs == m * (m - 1) // 2 and tg.n_gap == 0
     sc = add.scores
     assert all(sc[i][j] > 0 for i in range(m) for j in range(m) if i != j) and sc[0][0] is None
     L = mw.n_layers
@@ -384,3 +432,119 @@ def test_e5_base_is_the_shared_arm(mw):
     d = _max_kv_diff(add.caches["base"], sh.cache, 0, parts.ctx_end)
     print(f"\n[E5] additive 'base' cache vs the shared arm: max|dKV| = {d:.1e}")
     assert d == 0.0
+
+
+def _hf_kv_at(mw, ids, positions) -> KV:
+    """K/V from HF's own forward with explicit (possibly gapped) position_ids."""
+    with torch.no_grad():
+        pkv = mw.model(torch.tensor([ids]), position_ids=torch.tensor([positions]), use_cache=True).past_key_values
+    return KV([pkv[l][0].clone() for l in range(mw.n_layers)], [pkv[l][1].clone() for l in range(mw.n_layers)],
+              len(ids))
+
+
+def test_e6_four_passages_against_hf_and_variant_identities(mw):
+    """What E1/E4 cannot see (two mutations survived them): the ORDER of the top-k
+    selection, and true-gap pairs whose predecessor does not start at the prefix."""
+    parts = _parts(mw, [P1, P2, P3, P4])
+    enc = Encodings(mw, parts)
+    full = prepare_context(mw, parts, enc, "full")
+    add = M.additive_kv(mw, parts, enc, true_cache=full.cache)
+    tg = M.additive_kv(mw, parts, enc, true_cache=full.cache, gap="true")
+    P, E, st, ch, L = len(parts.prefix), parts.ctx_end, parts.starts, parts.chunks, mw.n_layers
+    m = len(ch)
+    pre = list(parts.prefix)
+
+    # (1) top-k = the LARGEST scores, in order, for both schemes
+    for res in (add, tg):
+        for i in range(m):
+            want = sorted(range(i), key=lambda j: -res.scores[i][j])[:2]
+            assert res.top[i] == want, (i, res.top[i], res.scores[i][:i])
+    i = m - 1
+    assert len({round(add.scores[i][j], 6) for j in range(i)}) == i   # no ties: the order is a real check
+
+    # (2) true-gap, last chunk (predecessors at s_1 = P, s_2, s_3): all = sum_j pair(i|j) - (i-1) * base,
+    # every term from HF's forward with i and j at their TRUE positions and a hole in between
+    n = len(ch[i])
+    pos_i = list(range(st[i], st[i] + n))
+    hole = _hf_kv_at(mw, pre + ch[i], list(range(P)) + pos_i)
+    K = [-(i - 1) * hole.k[l][:, :, P:] for l in range(L)]
+    V = [-(i - 1) * hole.v[l][:, :, P:] for l in range(L)]
+    for j in range(i):
+        nj = len(ch[j])
+        pr = _hf_kv_at(mw, pre + ch[j] + ch[i], list(range(P)) + list(range(st[j], st[j] + nj)) + pos_i)
+        for l in range(L):
+            K[l] = K[l] + pr.k[l][:, :, P + nj:]
+            V[l] = V[l] + pr.v[l][:, :, P + nj:]
+    c = tg.caches["all"]
+    dk = max((c.k[l][:, :, st[i]:E] - K[l]).abs().max().item() for l in range(L))
+    dv = max((c.v[l][:, :, st[i]:E] - V[l]).abs().max().item() for l in range(L))
+    # the hole-encoded base alone is the true-gap 'base' variant
+    db = max(max((tg.caches["base"].k[l][:, :, st[i]:E] - hole.k[l][:, :, P:]).abs().max().item(),
+                 (tg.caches["base"].v[l][:, :, st[i]:E] - hole.v[l][:, :, P:]).abs().max().item()) for l in range(L))
+    # top1 = base + (pair with the top-1 predecessor - base) = that pair, as HF computes it
+    j1 = tg.top[i][0]
+    pr = _hf_kv_at(mw, pre + ch[j1] + ch[i],
+                   list(range(P)) + list(range(st[j1], st[j1] + len(ch[j1]))) + pos_i)
+    d1 = max(max((tg.caches["top1"].k[l][:, :, st[i]:E] - pr.k[l][:, :, P + len(ch[j1]):]).abs().max().item(),
+                 (tg.caches["top1"].v[l][:, :, st[i]:E] - pr.v[l][:, :, P + len(ch[j1]):]).abs().max().item())
+             for l in range(L))
+    print(f"\n[E6] true-gap, chunk {i + 1} of {m} vs a reconstruction from HF forwards with position_ids: "
+          f"all max|dK| {dk:.1e} max|dV| {dv:.1e}; hole-encoded base {db:.1e}; top1 (pred. {j1 + 1}) {d1:.1e}")
+    assert dk < 5e-4 and dv < 5e-4 and db < 1e-4 and d1 < 2e-4
+
+    # (3) adjacent scheme: gap-only control = HF forward of [prefix][i] with i moved len(j) positions,
+    # keys rotated back; checked through gap = base + mean_j d_gap
+    Kg = [torch.zeros_like(hole.k[l][:, :, P:]) for l in range(L)]
+    Vg = [torch.zeros_like(hole.v[l][:, :, P:]) for l in range(L)]
+    for j in range(i):
+        nj = len(ch[j])
+        g = _hf_kv_at(mw, pre + ch[i], list(range(P)) + list(range(P + nj, P + nj + n)))
+        for l in range(L):
+            Kg[l] = Kg[l] + rerotate(mw, g.k[l][:, :, P:], -nj) / i
+            Vg[l] = Vg[l] + g.v[l][:, :, P:] / i
+    c = add.caches["gap"]   # at the true position: rotate the reconstruction there
+    dg = max(max((c.k[l][:, :, st[i]:E] - rerotate(mw, Kg[l], st[i] - P)).abs().max().item(),
+                 (c.v[l][:, :, st[i]:E] - Vg[l]).abs().max().item()) for l in range(L))
+
+    # (4) linear identities between variants on the last chunk (i = 3 predecessors)
+    sl = lambda v, kv: getattr(add.caches[v], kv)
+    worst = {"mean": 0.0, "c_mean": 0.0, "cg": 0.0, "all_minus_c": 0.0}
+    for l in range(L):
+        for kv in ("k", "v"):
+            x = {v: sl(v, kv)[l][:, :, st[i]:E] for v in add.caches}
+            b = x["base"]
+            worst["mean"] = max(worst["mean"], ((x["mean"] - b) - (x["all"] - b) / i).abs().max().item())
+            worst["c_mean"] = max(worst["c_mean"], ((x["c_mean"] - b) - (x["c_all"] - b) / i).abs().max().item())
+            worst["cg"] = max(worst["cg"], ((x["cg_all"] - x["c_all"]) - (x["gap"] - b)).abs().max().item())
+            worst["all_minus_c"] = max(worst["all_minus_c"],
+                                       ((x["all"] - x["c_all"]) - i * (x["gap"] - b)).abs().max().item())
+    print(f"[E6] adjacent: gap-only control vs HF {dg:.1e}; identities on chunk {i + 1} (max abs): "
+          + ", ".join(f"{k} {v:.1e}" for k, v in worst.items()))
+    assert dg < 2e-4 and all(v < 2e-4 for v in worst.values())
+    # top1 adds the RAW delta of the top content-score predecessor; c_top1 its content part
+    assert _max_kv_diff(add.caches["top1"], add.caches["c_top1"], st[i], E) > 1e-3
+    assert add.n_pairs == add.n_gap == m * (m - 1) // 2
+    r = lambda res, v: sum(res.resid[v]["v"]) / L
+    print("[E6] V residual (layer mean) on chunks 2-4: adjacent "
+          + ", ".join(f"{v} {r(add, v):.3f}" for v in add.resid)
+          + " | true-gap " + ", ".join(f"{v} {r(tg, v):.3f}" for v in tg.resid))
+
+
+def test_c3_format_and_c2_name_scorers():
+    """Mechanical scorers of C2/C3 (no model)."""
+    fc = M.format_class
+    assert fc("Paris", "length") == "short" and fc("New York City", "length") == "short"
+    assert fc("The film was directed by Jean Renoir.", "length") == "sentence"
+    assert fc('He said it was "in Paris."', "length") == "sentence"
+    assert fc("The film was directed by Jean Renoir", "length") == "neither"       # cut or no punctuation
+    assert fc("Passage 2: Francis I Rakoczi (February 24, 1645) was a prince.", "length") == "neither"
+    assert fc("one two three four", "length") == "neither" and fc("", "length") == "neither"
+    assert fc("PARIS", "case") == "upper" and fc("paris 1900", "case") == "lower" and fc("Paris", "case") == "neither"
+    new, old = "Ian Abernathy", "Elodie Nwachukwu"
+    assert M.leak_label("Ian", new, old) == "neither" and M.leak_label_lenient("Ian", new, old, "name") == "new"
+    assert M.leak_label("Elodie Abernathy", new, old) == "neither"
+    assert M.leak_label_lenient("Elodie Abernathy", new, old, "name") == "both"
+    assert M.leak_label_lenient("Elodie", new, old, "name") == "old"
+    assert M.name_tokens("Elodie Abernathy", new, old) == {"new_first": False, "new_last": True,
+                                                            "old_first": True, "old_last": False}
+    assert M.leak_label_lenient("48213", "48213", "7", "code") == M.leak_label("48213", "48213", "7") == "new"

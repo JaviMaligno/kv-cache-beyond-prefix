@@ -23,15 +23,21 @@ from .run import Progress, _append, _done_keys, _free, _shard
 
 C_ARMS = {"C1": ["full", "stale", "stale_blend5", "rerot", "old"],
           "C2": ["full", "stale", "stale_blend5", "old"],
-          "C3": ["full", "stale", "stale_blend5", "old"]}
-E_ARMS = ["full", "shared", "add_all", "add_mean", "add_top1", "add_top2", "add_all_tg"]
+          "C3": ["full", "stale", "stale_blend5", "old", "default"]}
+C3_MAX_NEW = 48   # a full-sentence answer must fit, or it cannot end in punctuation
+# adjacent scheme: all / mean / top1 / top2 (raw deltas; top-k by CONTENT score), gap (control:
+# positional term only), cg_all (one positional term + every content delta); _tg: true-gap bound
+E_ARMS = ["full", "shared", "add_all", "add_mean", "add_top1", "add_top2", "add_gap", "add_cg_all",
+          "add_all_tg", "add_mean_tg", "add_top1_tg"]
+E_ADJ_CACHES = ("all", "mean", "top1", "top2", "gap", "cg_all")
+E_TG_CACHES = ("all", "mean", "top1")
 
 
 def d_arms(n_layers: int, qa: bool = True):
     ks = M.split_layers(n_layers)
     k12 = max(1, round(n_layers / 3))
-    return (["full", "rerot", "shared", "blend15"] if qa else ["full", "shared"]) + \
-        [f"split{k}" for k in ks] + [f"split{k12}b15"]
+    return (["full", "rerot", "shared", "blend15", "shared_blend15"] if qa
+            else ["full", "shared", "shared_blend15"]) + [f"split{k}" for k in ks] + [f"split{k12}b15"]
 
 
 # ----------------------------------------------------------------------------
@@ -56,13 +62,18 @@ def run_c(mw, args, path, tag):
         m = it["meta"]
         t0 = time.time()
         res, info = M.run_stale_item(mw, it["prefix"], it["h_old"], it["h_new"], it["chunks"], it["suffix"],
-                                     arms=C_ARMS[part], max_new=args.max_new)
+                                     arms=C_ARMS[part], h_default=it.get("h_default"),
+                                     max_new=max(args.max_new, C3_MAX_NEW) if part == "C3" else args.max_new)
         for rec in res.values():
             if part == "C1":
                 rec["f1"] = best_f1(rec["pred"], m["answers"])
                 rec["em"] = best_em(rec["pred"], m["answers"])
             elif part == "C2":
                 rec["label"] = M.leak_label(rec["pred"], m["value_new"], m["value_old"])
+                rec["label_lenient"] = M.leak_label_lenient(rec["pred"], m["value_new"], m["value_old"],
+                                                            m["family"])
+                if m["family"] == "name":
+                    rec["name_tokens"] = M.name_tokens(rec["pred"], m["value_new"], m["value_old"])
             else:
                 rec["format"] = M.format_class(rec["pred"], m["family"])
                 rec["label"] = M.follows(rec["pred"], m["family"], m["class_new"], m["class_old"])
@@ -88,11 +99,13 @@ def d_builder(mw, parts):
     state = {}
 
     def build(arm, full_ctx):
-        sp = M.parse_split(arm)
-        if sp is None and arm != "shared":
+        sp, sb = M.parse_split(arm), M.parse_shared_blend(arm)
+        if sp is None and sb is None and arm != "shared":
             return A.prepare_context(mw, parts, enc, arm)
         if "store" not in state:  # one offline pass: shared K/V + hidden states at every k
             state["store"] = M.SplitStore(mw, parts, enc, M.split_layers(mw.n_layers))
+        if sb is not None:
+            return M.prepare_shared_blend(mw, parts, enc, sb)
         if sp is None:
             return A.prepare_context(mw, parts, enc, arm)
         return M.prepare_split(mw, parts, enc, state["store"], sp[0], blend_ratio=sp[1])
@@ -109,29 +122,39 @@ def e_builder(mw, parts, matrix=False):
             return A.prepare_context(mw, parts, enc, arm)
         if "adj" not in state:
             state["adj"] = M.additive_kv(mw, parts, enc, true_cache=full_ctx.cache, gap="adj", matrix=matrix,
-                                         variants=("base", "all", "mean", "top1", "top2"))
+                                         variants=E_ADJ_CACHES)
             state["tg"] = M.additive_kv(mw, parts, enc, true_cache=full_ctx.cache, gap="true",
-                                        variants=("base", "all"))
-            state["adj"].caches.pop("base")  # only its residual is used (the arm is `shared`)
-            state["tg"].caches.pop("base")
-        src, v = ("tg", "all") if arm == "add_all_tg" else ("adj", arm.removeprefix("add_"))
+                                        variants=E_TG_CACHES)
+        src, v = ("tg", arm[4:-3]) if arm.endswith("_tg") else ("adj", arm[4:])
         return A.Ctx(state[src].caches.pop(v), 0.0, 0, 0.0, [])
 
     def finish():
         if "adj" not in state:
             return {"offline_s": dict(enc.t)}
         adj, tg = state["adj"], state["tg"]
+        m = len(parts.chunks)
         n_ctx = parts.ctx_end - len(parts.prefix)
         resid = {k: v for k, v in adj.resid.items()}
-        resid.update({f"{k}_tg": v for k, v in tg.resid.items() if k in ("base", "all")})
-        return {"offline_s": dict(enc.t), "resid": A._r(resid), "scores": A._r(adj.scores), "top": adj.top,
-                "pairs": {"n_adj": adj.n_pairs, "tokens_adj": adj.pair_tokens, "t_adj": adj.t_pairs,
+        resid.update({f"{k}_tg": v for k, v in tg.resid.items()})
+        used = sum(i * len(c) for i, c in enumerate(parts.chunks))
+        return {"offline_s": dict(enc.t), "resid": A._r(resid),
+                # scores = CONTENT delta norm (pair minus gap-only control), row i | col j
+                "scores": A._r(adj.scores), "scores_raw": A._r(adj.scores_raw), "scores_gap": A._r(adj.scores_gap),
+                "scores_tg": A._r(tg.scores), "top": adj.top, "top_tg": tg.top,
+                "pairs": {"n_adj": adj.n_pairs, "tokens_adj": adj.pair_tokens, "n_gap": adj.n_gap,
+                          "tokens_gap": adj.gap_tokens, "t_adj": adj.t_pairs,
                           "n_tg": tg.n_pairs, "tokens_tg": tg.pair_tokens + tg.base_tokens, "t_tg": tg.t_pairs,
                           "ctx_tokens": n_ctx, "matrix": matrix,
-                          # pairs the sums actually use (j < i), in units of one full context encode
-                          "n_used": len(parts.chunks) * (len(parts.chunks) - 1) // 2,
-                          "tokens_used": sum(i * len(c) for i, c in enumerate(parts.chunks)),
-                          "x_ctx": sum(i * len(c) for i, c in enumerate(parts.chunks)) / max(1, n_ctx)}}
+                          # (1) pairs THIS order uses (j < i); x_ctx = their token-forwards in
+                          # units of one context encode. The gap-only controls double both.
+                          "n_used": m * (m - 1) // 2, "tokens_used": used, "x_ctx": used / max(1, n_ctx),
+                          # (2) a store that serves ANY order of these passages: both directions
+                          "n_order_free": m * (m - 1), "x_ctx_order_free": float(m - 1),
+                          # (3) storage of that store, in copies of the base K/V per passage: one
+                          # delta per other passage (top-k: k deltas kept, but every pair is
+                          # still encoded once to rank them)
+                          "storage_copies_all": m - 1, "storage_copies_top1": min(1, m - 1),
+                          "storage_copies_top2": min(2, m - 1)}}
 
     return build, finish
 
@@ -146,7 +169,7 @@ def _qa_part(mw, args, path, tag, exp, part, items, arms, builder):
     done = _done_keys(path)
     todo = [p for p in items if key(p) not in done]
     prog = Progress(f"{exp}/{part} {tag}", len(items), len(items) - len(todo))
-    show = [a for a in arms if a not in ("full", "rerot", "blend15")][:3]
+    show = [a for a in arms if a not in ("full", "rerot", "blend15", "shared_blend15")][:3]
     for parts in todo:
         m = parts.meta
         t0 = time.time()

@@ -12,7 +12,7 @@ import datetime
 import random
 
 from .data import HOTPOT_REPO, _hub, _para, contains_words, is_yes_no, load_longbench
-from .methods import C2_TAIL, C3_FORMATS, C3_HEAD, C3_TAIL, C_HEAD
+from .methods import C2_TAIL, C3_FORMATS, C3_HEAD, C3_NEUTRAL, C3_TAIL, C_HEAD
 from .metrics import normalize_answer
 from .prompts import QA_HEAD, QA_TAIL, Parts, enc, template_halves
 
@@ -28,7 +28,7 @@ LAST = ["Kowalczyk", "Okafor", "Venkataraman", "Lindqvist", "Yamashiro", "Echeve
 C2_FAMILIES = ["code", "name", "date"]
 C2_QUESTIONS = {
     "code": "What is the reference code in the request header?",
-    "name": "What is the name of the user in the request header?",
+    "name": "What is the full name of the user in the request header?",
     "date": "What day of the week is given in the request header?",
 }
 
@@ -118,25 +118,48 @@ def load_c2(tok, n=200, max_ctx=2000, seed=0):
     return items
 
 
+C3_LENGTH_SHARE = 0.4      # the case family is the mechanically clean one: it gets 60 %
+C3_MAX_GOLD_WORDS = 2      # length family: only questions whose gold answer CAN be short
+
+
 def load_c3(tok, n=100, max_ctx=2000):
     """C3, instruction edit: the header is a format instruction and it flips between
-    the calls. Families: length (one word <-> full sentence) and case (UPPERCASE <->
-    lowercase); both directions, cycling by item. Passages and questions: LongBench
-    2wikimqa (other passages than C2), capped at ``max_ctx`` tokens."""
+    the calls. Families: case (UPPERCASE <-> lowercase, 60 % of the items) and length
+    (one word <-> full sentence, 40 %); both directions, alternating within a family.
+    The length family only takes questions whose every gold answer has at most
+    ``C3_MAX_GOLD_WORDS`` words (a multi-word title cannot obey "one word"). Every item
+    also carries ``h_default``, a neutral header with no format instruction (control).
+    Passages and questions: LongBench 2wikimqa (other passages than C2), capped at
+    ``max_ctx`` tokens; items are taken in dataset order."""
     head, tail = template_halves(tok)
     prefix = enc(tok, head + C3_HEAD)
+    n_len = round(n * C3_LENGTH_SHARE)
+    quota = {"length": n_len, "case": n - n_len}
+    count = {"length": 0, "case": 0}
+    h_default = enc(tok, C3_NEUTRAL)
     items = []
-    for i, p in enumerate(_passage_items(tok, ("2wikimqa",), n, max_ctx)):
-        fam = ("length", "case")[i % 2]
+    for p in _passage_items(tok, ("2wikimqa",), 200, max_ctx):
+        if len(items) >= n:
+            break
+        short_gold = all(len(normalize_answer(a).split()) <= C3_MAX_GOLD_WORDS for a in p.meta["answers"])
+        behind = count["length"] * quota["case"] <= count["case"] * quota["length"]
+        if short_gold and count["length"] < quota["length"] and (behind or count["case"] >= quota["case"]):
+            fam = "length"
+        elif count["case"] < quota["case"]:
+            fam = "case"
+        else:
+            continue
         a, b = list(C3_FORMATS[fam])
-        old_c, new_c = (a, b) if (i // 2) % 2 == 0 else (b, a)
+        old_c, new_c = (a, b) if count[fam] % 2 == 0 else (b, a)
+        count[fam] += 1
         items.append({"prefix": prefix, "h_old": enc(tok, C3_FORMATS[fam][old_c]),
-                      "h_new": enc(tok, C3_FORMATS[fam][new_c]), "chunks": p.chunks,
+                      "h_new": enc(tok, C3_FORMATS[fam][new_c]), "h_default": h_default, "chunks": p.chunks,
                       "suffix": enc(tok, C3_TAIL.format(q=p.meta["question"]) + tail),
                       "meta": {"dataset": p.meta["dataset"], "id": p.meta["id"], "family": fam,
                                "question": p.meta["question"], "answers": p.meta["answers"],
                                "class_old": old_c, "class_new": new_c, "header_old": C3_FORMATS[fam][old_c],
-                               "header_new": C3_FORMATS[fam][new_c], "ctx_tokens": p.meta["ctx_tokens"]}})
+                               "header_new": C3_FORMATS[fam][new_c], "header_default": C3_NEUTRAL,
+                               "ctx_tokens": p.meta["ctx_tokens"]}})
     return items
 
 

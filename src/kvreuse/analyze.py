@@ -1,4 +1,5 @@
-"""Pre-registered analysis of the result shards (written before the Kaggle run).
+"""Pre-registered analysis of the result shards (written before the Kaggle run; for C, D, E see
+the note on what that means and the dated amendment below).
 
     python -m kvreuse.analyze results/run [--json out.json] [--boot 10000]
 
@@ -27,7 +28,18 @@ B2 (TREC): accuracy (strict parse; lenient also shown), well-formed rate per arm
   McNemar per (k, seed) for arm vs full; pooled over the 3 orderings with a cluster
   bootstrap over test items (each resample takes an item with all its seeds).
 
-Experiments C, D, E (pre-registered 2026-12-02, before their GPU run):
+Experiments C, D, E. What "pre-registered" means here, exactly: this plan was fixed on
+2026-12-02 BEFORE any run on the 3B model, but AFTER a CPU smoke of the same pipeline
+on Qwen2.5-0.5B (2-6 items per part, results/smoke-new-tiny). The three implementation
+commits carry the same timestamp, so git does not show the order; the smoke outputs
+existed first. What the smoke changed: the ``add_mean`` arm and the ``oracle1``
+diagnostic of E were added because of it. AMENDMENT of 2026-12-02 (after an
+independent review of the code and of the 0.5B smoke shards, still before any 3B run):
+E(b) below was rewritten (the symmetric score was confounded by passage length and its
+length baseline pointed the wrong way), E gained a gap-only control and true-gap
+mean/top1, D's equal-cost contrast got a token-dial arm on the same base and became
+the single primary contrast, C3 is read per direction against a neutral-header
+control, and C2's name family gained a lenient token-level label.
 
 C1 (stale-context reuse, unrelated header edit; per dataset and pooled; PRIMARY subset
   as in A): for stale, stale_blend5, rerot and old, each vs full on the same item:
@@ -43,30 +55,72 @@ C2 (leak test): label of each answer = new / old / both / neither (strict whole-
   match of the whole value). Validity first: full must answer NEW and ``old`` must
   answer OLD. PRIMARY: among items where full answers NEW, the rate at which stale
   answers NEW, and its LEAK rate (old or both), Wilson 95% CIs; exact McNemar full vs
-  stale on "answers NEW". Per family (code, name, date) and pooled.
+  stale on "answers NEW". Per family (code, name, date) and pooled. SECONDARY
+  (amendment): the same with the lenient label, which in the name family counts ANY
+  first/last name token (a first-name-only answer is "new"; an answer mixing an old
+  token with a new one is "both" = leak). Per-answer token flags are stored.
 C3 (instruction edit): which format instruction the answer follows (new / old /
-  neither, mechanical check), same statistics as C2, per family (length, case).
+  neither, mechanical check). Amended: (i) every statistic PER FAMILY AND DIRECTION
+  (case: upper->lower, lower->upper; length: short->sentence, sentence->short); the
+  pooled rows are shown but not interpreted, because an arm that merely stops
+  following the header looks like a leak in one direction and like obedience in the
+  other. (ii) A control arm ``default`` = true computation with a neutral header (no
+  format instruction) gives the model's default format. PRIMARY leak statistic:
+  among items where full follows NEW and the default answer is NOT in the old
+  instruction's class, the rate at which stale follows OLD (Wilson CI); the number of
+  items whose default IS in the old class is reported next to it. (iii) length
+  family: only questions whose gold answers have <= 2 words; "sentence" needs >= 5
+  words, final sentence punctuation and must not start with "Passage". The case family
+  (mechanically clean) has 60 % of the items. Power, stated: with 100 items the cells
+  are 30 (case) and 20 (length) per direction; 0 leaks in 20 bounds the leak rate
+  below about 16 % (Wilson), in 30 below about 11 %.
 D (layer-split): on A's items the A analysis itself (so split arms sit next to full,
-  rerot, shared, blend15 with the same CIs), plus paired contrasts pooled over both
-  datasets on the primary subset: every split arm vs shared (F1 and tf_lp_full); the
-  split arm whose flops_frac is closest to blend15's vs blend15 (equal-cost
-  comparison, layers vs tokens); split+blend vs its plain split and vs blend15. Holm
-  over these F1 contrasts. The cost-quality curve (flops_frac, F1, KL, tf_lp) is
-  tabulated per arm. On B2: the B2 analysis, plus each arm vs shared.
+  rerot, shared, blend15, shared_blend15 with the same CIs), plus paired contrasts
+  pooled over both datasets on the primary subset. PRIMARY (one contrast, uncorrected):
+  the split arm whose flops_frac is closest to shared_blend15's (split30 of 36 on the
+  3B model) vs ``shared_blend15`` = layers dial vs tokens dial at equal cost ON THE
+  SAME BASE CACHE (both start from the ``shared`` encodings). SECONDARY (Holm among
+  themselves): every split arm, split+blend and shared_blend15 vs shared; the split
+  closest to blend15 vs ``blend15`` (the old arm on the rerot base: this one mixes
+  dial and base and is only the link to the 2026-12-01 results); shared_blend15 vs
+  blend15 (same dial, base differs); split+blend vs its plain split and vs
+  shared_blend15. The cost-quality curve (flops_frac, F1, KL, tf_lp) is tabulated per
+  arm. On B2: the B2 analysis, each arm vs shared, and each split vs shared_blend15.
 E (pairwise-additive deltas): (a) additivity residual = relative squared error of the
   assembled K/V to the true in-context K/V over the tokens of passages 2..m, per
-  layer and layer-averaged, for base, all, mean, top1, top2, oracle1 and the true-gap
-  variants; paired bootstrap CI of resid(variant) - resid(base) on the layer-averaged
-  residual (negative = the deltas help).
-  (b) dependency graph (HotpotQA distractor): symmetrised delta norm
-  S(a,b) = (score(a|b) + score(b|a)) / 2 over all unordered pairs; rank of the gold
-  supporting pair (1 = largest); top-1 rate against chance 1/C(m,2) (exact binomial),
-  mean reciprocal rank, mean rank percentile (0 = top, chance 0.5) with a bootstrap
-  CI; a length-only baseline (rank pairs by summed token length) on the same items;
-  directed version: is the earlier gold passage the top-1 predecessor of the later
-  one (chance 1/i). (c) F1 etc. on the graph items and on A's items via the A
-  analysis, plus paired contrasts of every add_* arm vs shared. (d) B2 analysis plus
-  each arm vs shared. Offline cost: pair encodes in units of one context encode.
+  layer and layer-averaged, for every variant of the adjacent scheme (base, all,
+  mean, top1, top2, gap, c_all, c_mean, c_top1, cg_all, oracle1) and of the true-gap
+  scheme (base, all, mean, top1, top2, oracle1; suffix _tg); paired bootstrap CI of
+  resid(variant) - resid(base of its scheme) on the layer-averaged residual
+  (negative = the deltas help). Reading rule for the positional confound: a gain of
+  mean/top1 counts as CONTENT only if ``gap`` (positional term alone) does not
+  reproduce it and the true-gap mean/top1 (no positional term at all) show it too.
+  (b) dependency graph (HotpotQA distractor), amended. score(i|j) is normalised by
+  ||V_base(i)||, so it is mostly a function of the RECEIVER's length (0.5B smoke:
+  Spearman -0.74 with len(i)), and gold paragraphs are shorter than distractors: a
+  symmetric rank of raw scores would be "significant" for a reason unrelated to
+  dependency. Therefore, on the CONTENT score (pair minus gap-only control):
+  PRIMARY = directed, within-row test: with the later gold passage i as the receiver
+  (row and normalisation fixed), is the earlier gold its top-1 predecessor among the
+  i passages before it (exact binomial against the mean chance 1/i); next to it the
+  rates of "the earlier gold is the shortest / the longest predecessor".
+  SECONDARY = rank of the gold pair on the row/column-CENTRED symmetric score (least
+  squares s_ij = mu + r_i + c_j removed on the off-diagonal, then symmetrised): top-1
+  vs chance 1/C(m,2), MRR, rank percentile with a bootstrap CI; the centred row test
+  on the full matrix. For reference only: the uncentred symmetric rank, always shown
+  next to BOTH length-only baselines (shortest and longest summed length first).
+  Reported with them: Spearman of the score with len(i) and with len(j), and the
+  fraction of variance left after removing row and column means. All of it repeated
+  for the raw and the gap-only score matrices, and the directed test for the true-gap
+  scores. (c) F1 etc. on the graph items and on A's items via the A analysis, plus
+  paired contrasts of every add_* arm vs shared. Power, stated: E on A's items has
+  about 35 primary items, a 95% half-width of about 0.11 F1, so it only detects
+  |dF1| > ~0.11; the F1 reading of E rests on the graph items (about 113 primary,
+  half-width ~0.06). (d) B2 analysis plus each arm vs shared. Offline cost, three
+  numbers per prompt: pair encodes for this order m(m-1)/2, for an order-free store
+  m(m-1), and the storage of that store in copies of the base K/V per passage (m-1
+  for all deltas; top-k keeps k but every pair is still encoded to rank them); the
+  content score needs one gap-only encode per pair on top.
 """
 
 from __future__ import annotations
@@ -367,12 +421,29 @@ def analyze_c1(rows):
     return out
 
 
+def _given_full_new(items, arm, field="label"):
+    valid = [it for it in items if it["arms"]["full"].get(field) == "new"]
+    labs = [it["arms"][arm][field] for it in valid]
+    p, n01, n10 = mcnemar_p([it["arms"]["full"][field] == "new" for it in items],
+                            [it["arms"][arm][field] == "new" for it in items])
+    return {"n_full_new": len(valid), "new": wilson(labs.count("new"), len(labs)),
+            "leak": wilson(labs.count("old") + labs.count("both"), len(labs)),
+            "neither": wilson(labs.count("neither"), len(labs)),
+            "mcnemar_new_p": p, "only_arm_new": n01, "only_full_new": n10}
+
+
 def analyze_labels(rows):
-    """C2 / C3: label rates per arm, per family and pooled, and stale vs full."""
+    """C2 / C3: label rates per arm and stale vs full. Groups: pooled, per family and,
+    for C3, per family AND direction (``length: short -> sentence``): the two directions
+    are never pooled for the reading, because "ignored the header" looks like a leak in
+    one direction and like obedience in the other."""
     out = {}
     groups = {"pooled": rows}
     for r in rows:
         groups.setdefault(r["family"], []).append(r)
+        if "class_new" in r:
+            groups.setdefault(f"{r['family']}: {r['class_old']} -> {r['class_new']}", []).append(r)
+    ref_arms = ("full", "old", "default")
     for name, items in sorted(groups.items()):
         arms = {}
         for arm in items[0]["arms"]:
@@ -381,20 +452,28 @@ def analyze_labels(rows):
                          "new": wilson(labs.count("new"), len(labs)),
                          "kl_full": float(np.mean([it["arms"][arm]["kl_full"] for it in items])),
                          "same_text": float(np.mean([it["arms"][arm]["same_text"] for it in items]))}
+            if "format" in items[0]["arms"][arm]:
+                fm = [it["arms"][arm]["format"] for it in items]
+                arms[arm]["formats"] = {f: fm.count(f) for f in sorted(set(fm))}
         e = {"n": len(items), "arms": arms}
-        valid = [it for it in items if it["arms"]["full"]["label"] == "new"]
-        e["n_full_new"] = len(valid)
+        e["n_full_new"] = sum(it["arms"]["full"]["label"] == "new" for it in items)
         for arm in items[0]["arms"]:
-            if arm in ("full", "old"):
+            if arm in ref_arms:
                 continue
-            labs = [it["arms"][arm]["label"] for it in valid]
-            p, n01, n10 = mcnemar_p([it["arms"]["full"]["label"] == "new" for it in items],
-                                    [it["arms"][arm]["label"] == "new" for it in items])
-            e[f"{arm}_given_full_new"] = {
-                "new": wilson(labs.count("new"), len(labs)),
-                "leak": wilson(labs.count("old") + labs.count("both"), len(labs)),
-                "neither": wilson(labs.count("neither"), len(labs)),
-                "mcnemar_new_p": p, "only_arm_new": n01, "only_full_new": n10}
+            e[f"{arm}_given_full_new"] = _given_full_new(items, arm)
+            if "label_lenient" in items[0]["arms"][arm]:   # C2: any name token counts
+                e[f"{arm}_lenient"] = _given_full_new(items, arm, "label_lenient")
+            if "default" in items[0]["arms"]:
+                # C3: leak that the default format cannot explain. Keep the items where the
+                # neutral-header answer is NOT in the old instruction's class: there an
+                # old-format answer is not "the model's default", it is the old instruction.
+                clean = [it for it in items if it["arms"]["default"]["label"] != "old"
+                         and it["arms"]["full"]["label"] == "new"]
+                labs = [it["arms"][arm]["label"] for it in clean]
+                e[f"{arm}_leak_beyond_default"] = {
+                    "n_default_is_old": sum(it["arms"]["default"]["label"] == "old" for it in items),
+                    "new": wilson(labs.count("new"), len(labs)),
+                    "leak": wilson(labs.count("old") + labs.count("both"), len(labs))}
         out[name] = e
     return out
 
@@ -449,7 +528,8 @@ def _b2_extra(rows, field):
 def analyze_d(rows):
     qa = [r for r in rows if r["part"] == "A"]
     b2 = [r for r in rows if r["part"] == "B2"]
-    out = {"A": {}, "contrasts": {}, "curve": {}, "B2": {}, "B2_vs_shared": {}, "B2_flops": {}}
+    out = {"A": {}, "contrasts": {}, "curve": {}, "B2": {}, "B2_vs_shared": {}, "B2_vs_token_dial": {},
+           "B2_flops": {}}
     if qa:
         out["A"] = {s: analyze_a(qa, s) for s in ("primary", "all")}
         prim = [r for r in qa if _primary(r)]
@@ -459,18 +539,27 @@ def analyze_d(rows):
         if prim:
             idx = _idx(len(prim))
             fl = {a: float(_g(prim, a, "flops_frac").mean()) for a in arms}
-            cons = [(a, "shared") for a in splits + sblend if "shared" in arms]
-            if "blend15" in arms and splits:
-                eq = min(splits, key=lambda a: abs(fl[a] - fl["blend15"]))
-                cons.append((eq, "blend15"))
-                cons += [(a, "blend15") for a in sblend]
+            tok = "shared_blend15"    # token dial on the SAME base cache as the split arms
+            primary, cons = None, []
+            if tok in arms and splits:
+                eq = min(splits, key=lambda a: abs(fl[a] - fl[tok]))
+                primary = (eq, tok)
+            cons += [(a, "shared") for a in splits + sblend + [tok] if "shared" in arms and a in arms]
+            if "blend15" in arms and splits:  # link to the 2026-12-01 results; the BASE differs too
+                eqb = min(splits, key=lambda a: abs(fl[a] - fl["blend15"]))
+                cons.append((eqb, "blend15"))
+                if tok in arms:
+                    cons.append((tok, "blend15"))   # same dial, shared vs rerot base
+            cons += [(a, tok) for a in sblend if tok in arms]
             cons += [(a, a.split("b")[0]) for a in sblend if a.split("b")[0] in arms]
             ps = {}
-            for a, ref in cons:
+            for a, ref in ([primary] if primary else []) + cons:
                 key = f"{a} - {ref}"
-                out["contrasts"][key] = {**paired(prim, a, ref, idx=idx), "flops": [fl[a], fl[ref]]}
-                ps[key] = out["contrasts"][key]["f1"]["wilcoxon_p"]
-            for key, p in holm(ps).items():
+                out["contrasts"][key] = {**paired(prim, a, ref, idx=idx), "flops": [fl[a], fl[ref]],
+                                         "primary": (a, ref) == primary}
+                if (a, ref) != primary:
+                    ps[key] = out["contrasts"][key]["f1"]["wilcoxon_p"]
+            for key, p in holm(ps).items():   # Holm over the SECONDARY contrasts only
                 out["contrasts"][key]["f1"]["p_holm"] = p
             for a in arms:
                 out["curve"][a] = {
@@ -483,51 +572,124 @@ def analyze_d(rows):
     if b2:
         out["B2"] = analyze_b2(b2)
         out["B2_vs_shared"] = b2_vs(b2, "shared")
+        out["B2_vs_token_dial"] = b2_vs(b2, "shared_blend15")
         out["B2_flops"] = _b2_extra(b2, "flops_frac")
     return out
 
 
-def gold_pair_stats(rows):
-    """E(b): does the gold supporting pair have the largest mutual delta?"""
-    from scipy.stats import binomtest
+def _centre(sc):
+    """Remove row and column effects from an m x m score matrix with an empty diagonal:
+    least-squares fit of s_ij = mu + r_i + c_j on the off-diagonal entries; returns the
+    residual matrix (None on the diagonal) and the fraction of variance left."""
+    m = len(sc)
+    ij = [(i, j) for i in range(m) for j in range(m) if i != j]
+    y = np.array([sc[i][j] for i, j in ij], float)
+    X = np.zeros((len(ij), 1 + 2 * m))
+    X[:, 0] = 1
+    for t, (i, j) in enumerate(ij):
+        X[t, 1 + i] = 1
+        X[t, 1 + m + j] = 1
+    res = y - X @ np.linalg.lstsq(X, y, rcond=None)[0]
+    out = [[None] * m for _ in range(m)]
+    for t, (i, j) in enumerate(ij):
+        out[i][j] = float(res[t])
+    return out, float(res.var() / max(y.var(), 1e-30))
 
-    ranks, pct, chance, hit, len_hit, len_pct = [], [], [], [], [], []
-    d_hit, d_chance = [], []
-    for r in rows:
-        sc, gold, n = r.get("scores"), r.get("gold"), r["chunk_tokens"]
-        if not sc or not gold:
-            continue
+
+def _rank_of(vals, key, larger_first=True):
+    v = vals[key]
+    return 1 + sum((x > v) if larger_first else (x < v) for x in vals.values())
+
+
+def _graph_block(mats, golds, lens):
+    """Statistics of one score matrix family over items. ``mats``: list of m x m
+    matrices (row = receiving passage i, col = the passage j before it)."""
+    from scipy.stats import binomtest, spearmanr
+
+    pct = lambda rank, n: (rank - 1) / max(1, n - 1)
+    acc = defaultdict(list)
+    S, Li, Lj = [], [], []
+    for sc, g, n in zip(mats, golds, lens):
         m = len(sc)
-        pairs = [(a, b) for a in range(m) for b in range(a + 1, m)]
-        if any(sc[a][b] is None or sc[b][a] is None for a, b in pairs):
+        j, i = g   # j earlier, i later in the prompt
+        full = all(sc[a][b] is not None for a in range(m) for b in range(m) if a != b)
+        # directed, WITHIN ROW i (the receiver and its normalisation are fixed): is the earlier
+        # gold the top-1 among the predecessors of the later gold. Needs only j < i.
+        if i >= 2 and all(sc[i][x] is not None for x in range(i)):
+            acc["d_hit"].append(max(range(i), key=lambda x: sc[i][x]) == j)
+            acc["d_chance"].append(1 / i)
+            acc["d_short"].append(min(range(i), key=lambda x: n[x]) == j)
+            acc["d_long"].append(max(range(i), key=lambda x: n[x]) == j)
+        if not full:
             continue
+        pairs = [(a, b) for a in range(m) for b in range(a + 1, m)]
+        for a in range(m):
+            for b in range(m):
+                if a != b:
+                    S.append(sc[a][b]); Li.append(n[a]); Lj.append(n[b])
+        cen, left = _centre(sc)
+        acc["var_left"].append(left)
         sym = {(a, b): (sc[a][b] + sc[b][a]) / 2 for a, b in pairs}
-        g = tuple(gold)
-        rank = 1 + sum(v > sym[g] for v in sym.values())
-        lrank = 1 + sum(n[a] + n[b] > n[g[0]] + n[g[1]] for a, b in pairs)
-        ranks.append(rank)
-        pct.append((rank - 1) / max(1, len(pairs) - 1))
-        len_pct.append((lrank - 1) / max(1, len(pairs) - 1))
-        chance.append(1 / len(pairs))
-        hit.append(rank == 1)
-        len_hit.append(lrank == 1)
-        j, i = g  # j earlier, i later in the prompt
-        if i >= 2:
-            d_hit.append(max(range(i), key=lambda x: sc[i][x]) == j)
-            d_chance.append(1 / i)
-    if not ranks:
+        csym = {(a, b): (cen[a][b] + cen[b][a]) / 2 for a, b in pairs}
+        r_raw, r_cen = _rank_of(sym, tuple(g)), _rank_of(csym, tuple(g))
+        acc["sym_pct"].append(pct(r_raw, len(pairs))); acc["sym_hit"].append(r_raw == 1)
+        acc["cen_pct"].append(pct(r_cen, len(pairs))); acc["cen_hit"].append(r_cen == 1)
+        acc["cen_rr"].append(1 / r_cen)
+        acc["chance"].append(1 / len(pairs))
+        # row test on the full matrix: for each gold as the receiver, is the other gold its
+        # top-1 partner among all m-1 others (centred scores; chance 1/(m-1))
+        acc["row_hit"].append(np.mean([max((x for x in range(m) if x != a), key=lambda x: cen[a][x]) == b
+                                       for a, b in ((i, j), (j, i))]))
+        acc["row_chance"].append(1 / (m - 1))
+    out = {}
+    if acc["d_hit"]:
+        k, nn, ch = int(sum(acc["d_hit"])), len(acc["d_hit"]), float(np.mean(acc["d_chance"]))
+        out["directed"] = {"top1": wilson(k, nn), "chance": ch,
+                           "binom_p": float(binomtest(k, nn, ch, alternative="greater").pvalue),
+                           "shortest_predecessor_baseline": wilson(sum(acc["d_short"]), nn),
+                           "longest_predecessor_baseline": wilson(sum(acc["d_long"]), nn)}
+    if acc["cen_pct"]:
+        nn, ch = len(acc["cen_pct"]), float(np.mean(acc["chance"]))
+        k = int(sum(acc["cen_hit"]))
+        out["n_full"] = nn
+        out["centred"] = {"top1": wilson(k, nn), "chance": ch,
+                          "binom_p": float(binomtest(k, nn, ch, alternative="greater").pvalue),
+                          "mrr": float(np.mean(acc["cen_rr"])), "rank_percentile": boot_mean(acc["cen_pct"])}
+        out["symmetric_uncentred"] = {"top1": wilson(sum(acc["sym_hit"]), nn), "chance": ch,
+                                      "rank_percentile": boot_mean(acc["sym_pct"])}
+        out["row_test_centred"] = {**boot_mean(acc["row_hit"]), "chance": float(np.mean(acc["row_chance"]))}
+        out["variance_left_after_row_col"] = float(np.mean(acc["var_left"]))
+        a, b = spearmanr(S, Li), spearmanr(S, Lj)
+        out["spearman_len_receiver"] = {"rho": float(a[0]), "p": float(a[1])}
+        out["spearman_len_predecessor"] = {"rho": float(b[0]), "p": float(b[1])}
+    return out
+
+
+def gold_pair_stats(rows):
+    """E(b): do the two gold supporting passages stand out in the delta-norm graph?
+    (amended 2026-12-02: the per-receiver normalisation makes score(i|j) mostly a
+    function of len(i), and gold paragraphs are short.)"""
+    use = [r for r in rows if r.get("scores") and r.get("gold")]
+    if not use:
         return {}
-    n = len(ranks)
-    out = {"n": n, "top1": wilson(sum(hit), n), "chance_top1": float(np.mean(chance)),
-           "binom_p": float(binomtest(int(sum(hit)), n, float(np.mean(chance)), alternative="greater").pvalue),
-           "mrr": float(np.mean(1 / np.array(ranks, float))), "median_rank": float(np.median(ranks)),
-           "rank_percentile": boot_mean(pct), "length_baseline_top1": wilson(sum(len_hit), n),
-           "length_baseline_rank_percentile": boot_mean(len_pct)}
-    if d_hit:
-        out["directed_top1"] = wilson(sum(d_hit), len(d_hit))
-        out["directed_chance"] = float(np.mean(d_chance))
-        out["directed_binom_p"] = float(binomtest(int(sum(d_hit)), len(d_hit), float(np.mean(d_chance)),
-                                                  alternative="greater").pvalue)
+    golds, lens = [tuple(r["gold"]) for r in use], [r["chunk_tokens"] for r in use]
+    out = {"n": len(use)}
+    for name, field in (("content", "scores"), ("raw", "scores_raw"), ("gap_only", "scores_gap"),
+                        ("true_gap", "scores_tg")):
+        if all(r.get(field) for r in use):
+            out[name] = _graph_block([r[field] for r in use], golds, lens)
+    # length-only baselines for the symmetric rank, in BOTH directions
+    pct = {"shortest": [], "longest": []}
+    hit = {"shortest": [], "longest": []}
+    for g, n in zip(golds, lens):
+        m = len(n)
+        tot = {(a, b): n[a] + n[b] for a in range(m) for b in range(a + 1, m)}
+        for lab, larger in (("shortest", False), ("longest", True)):
+            r = _rank_of(tot, g, larger_first=larger)
+            pct[lab].append((r - 1) / max(1, len(tot) - 1))
+            hit[lab].append(r == 1)
+    out["length_baselines"] = {lab: {"top1": wilson(sum(hit[lab]), len(use)), "rank_percentile": boot_mean(pct[lab])}
+                               for lab in pct}
     return out
 
 
@@ -551,11 +713,16 @@ def resid_stats(rows):
             out["variants"][v]["k_minus_base"] = boot_mean(lm[v]["k"] - lm[ref]["k"], idx)
     pr = [r["pairs"] for r in rows if r.get("pairs")]
     if pr:
-        out["offline"] = {"pairs_used_mean": float(np.mean([p["n_used"] for p in pr])),
-                          "x_ctx_mean": float(np.mean([p["x_ctx"] for p in pr])),
-                          "pairs_encoded_adj_mean": float(np.mean([p["n_adj"] for p in pr])),
-                          "t_adj_mean_s": float(np.mean([p["t_adj"] for p in pr])),
-                          "t_tg_mean_s": float(np.mean([p["t_tg"] for p in pr]))}
+        mean = lambda k: float(np.mean([p.get(k, float("nan")) for p in pr]))
+        out["offline"] = {"pairs_used_mean": mean("n_used"), "x_ctx_mean": mean("x_ctx"),
+                          "pairs_order_free_mean": mean("n_order_free"),
+                          "x_ctx_order_free_mean": mean("x_ctx_order_free"),
+                          "storage_copies_all_mean": mean("storage_copies_all"),
+                          "storage_copies_top1_mean": mean("storage_copies_top1"),
+                          "storage_copies_top2_mean": mean("storage_copies_top2"),
+                          "pairs_encoded_adj_mean": mean("n_adj"), "gap_encodes_mean": mean("n_gap"),
+                          "pairs_encoded_tg_mean": mean("n_tg"),
+                          "t_adj_mean_s": mean("t_adj"), "t_tg_mean_s": mean("t_tg")}
     return out
 
 
@@ -645,13 +812,21 @@ def report_new(res):
             for arm, e in d["arms"].items():
                 print(f"  {arm:13s} " + " ".join(f"{k}={v}" for k, v in e["counts"].items())
                       + f" | new {_w(e['new'])} | KL {e['kl_full']:.4f} same text {e['same_text']:.3f}")
+                if "formats" in e:
+                    print(f"  {'':13s} format classes: {e['formats']}")
             for arm in d["arms"]:
-                e = d.get(f"{arm}_given_full_new")
+                for key, lab in ((f"{arm}_given_full_new", "strict"), (f"{arm}_lenient", "lenient (any name token)")):
+                    e = d.get(key)
+                    if e:
+                        print(f"  {arm} [{lab}] | full answered new (n={e['n_full_new']}): new {_w(e['new'])}; "
+                              f"LEAK (old or both) {_w(e['leak'])}; neither {_w(e['neither'])}; "
+                              f"McNemar p {e['mcnemar_new_p']:.3f} (only arm new {e['only_arm_new']}, "
+                              f"only full new {e['only_full_new']})")
+                e = d.get(f"{arm}_leak_beyond_default")
                 if e:
-                    print(f"  {arm} | full answered new (n={d['n_full_new']}): new {_w(e['new'])}; "
-                          f"LEAK (old or both) {_w(e['leak'])}; neither {_w(e['neither'])}; "
-                          f"McNemar p {e['mcnemar_new_p']:.3f} (only arm new {e['only_arm_new']}, "
-                          f"only full new {e['only_full_new']})")
+                    print(f"  {arm} | full = new AND the neutral-header answer is not in the old class "
+                          f"(default is old-class in {e['n_default_is_old']} of {d['n']}): new {_w(e['new'])}; "
+                          f"LEAK {_w(e['leak'])}")
     d = res.get("D", {})
     if d.get("A"):
         for ds, x in d["A"]["primary"].items():
@@ -661,12 +836,19 @@ def report_new(res):
         for arm, e in d["curve"].items():
             print(f"{arm:12s} {e['flops_frac']:6.3f} {e['t_rel']:6.2f} {e['f1']:6.3f} {e['kl_full']:8.4f} "
                   f"{e['tf_lp_minus_full']:+10.3f} {e['same_text']:6.3f} {e['vdist_mean']:8.4f}")
-        print("  paired contrasts (primary, pooled):")
+        print("  paired contrasts (primary subset, pooled). PRIMARY = layers dial vs tokens dial on the same "
+              "base at equal cost; the rest are secondary, Holm-corrected among themselves:")
         for k, e in d["contrasts"].items():
-            print(f"  {k:22s} flops {e['flops'][0]:.2f} vs {e['flops'][1]:.2f}  F1 {_ci(e['f1'])} "
-                  f"p_holm {e['f1'].get('p_holm', float('nan')):.3f}  tf_lp {_ci(e.get('tf_lp_full'))}")
+            tag = "PRIMARY  " if e.get("primary") else "secondary"
+            pv = (f"p {e['f1']['wilcoxon_p']:.3f} (uncorrected)" if e.get("primary")
+                  else f"p_holm {e['f1'].get('p_holm', float('nan')):.3f}")
+            print(f"  {tag} {k:28s} flops {e['flops'][0]:.2f} vs {e['flops'][1]:.2f}  F1 {_ci(e['f1'])} "
+                  f"{pv}  tf_lp {_ci(e.get('tf_lp_full'))}")
     if d.get("B2"):
         _b2_table(d["B2"], "D on B2", d.get("B2_vs_shared"), d.get("B2_flops"))
+        for k, e in d.get("B2_vs_token_dial", {}).items():
+            if "split" in k:
+                print(f"  {k:16s} vs shared_blend15 (token dial, same base): {_ci(e)}")
     e = res.get("E", {})
     for part in ("G", "A"):
         x = e.get(part)
@@ -679,15 +861,33 @@ def report_new(res):
         _resid_table(x["resid"], f"E part {part}")
         g = x.get("gold_pair")
         if g:
-            print(f"\n== E dependency graph (n={g['n']}): is the gold supporting pair the largest mutual delta? ==")
-            print(f"  top-1 {_w(g['top1'])} vs chance {g['chance_top1']:.3f} (binomial p {g['binom_p']:.2g}); "
-                  f"MRR {g['mrr']:.3f}; median rank {g['median_rank']:.0f}; rank percentile "
-                  f"{_ci(g['rank_percentile'])} (0 = top, chance 0.5)")
-            print(f"  length-only baseline: top-1 {_w(g['length_baseline_top1'])}; rank percentile "
-                  f"{_ci(g['length_baseline_rank_percentile'])}")
-            if "directed_top1" in g:
-                print(f"  directed (earlier gold = top-1 predecessor of the later gold): {_w(g['directed_top1'])} "
-                      f"vs chance {g['directed_chance']:.3f} (p {g['directed_binom_p']:.2g})")
+            print(f"\n== E dependency graph (n={g['n']}): do the two gold supporting passages stand out? ==")
+            for name in ("content", "raw", "gap_only", "true_gap"):
+                b = g.get(name)
+                if not b:
+                    continue
+                print(f"  -- score = {name} delta norm" + (" (PRIMARY)" if name == "content" else ""))
+                d_ = b.get("directed")
+                if d_:
+                    print(f"     directed, within the later gold's row (earlier gold = its top-1 predecessor): "
+                          f"{_w(d_['top1'])} vs chance {d_['chance']:.3f} (binomial p {d_['binom_p']:.2g}); "
+                          f"baselines: shortest predecessor {_w(d_['shortest_predecessor_baseline'])}, "
+                          f"longest {_w(d_['longest_predecessor_baseline'])}")
+                if "centred" in b:
+                    c_, u_ = b["centred"], b["symmetric_uncentred"]
+                    print(f"     row/column-centred symmetric score: top-1 {_w(c_['top1'])} vs chance "
+                          f"{c_['chance']:.3f} (p {c_['binom_p']:.2g}); MRR {c_['mrr']:.3f}; rank percentile "
+                          f"{_ci(c_['rank_percentile'])} (0 = top, chance 0.5)")
+                    print(f"     row test (centred, each gold's top-1 partner is the other gold): "
+                          f"{_ci(b['row_test_centred'])} vs chance {b['row_test_centred']['chance']:.3f}")
+                    print(f"     uncentred symmetric score (confounded by length, shown for reference): top-1 "
+                          f"{_w(u_['top1'])}; rank percentile {_ci(u_['rank_percentile'])}")
+                    print(f"     Spearman(score, len receiver) {b['spearman_len_receiver']['rho']:+.3f}, "
+                          f"(score, len predecessor) {b['spearman_len_predecessor']['rho']:+.3f}; variance left "
+                          f"after removing row and column means: {b['variance_left_after_row_col']:.3f}")
+            for lab, b in g["length_baselines"].items():
+                print(f"  length-only baseline, {lab} summed length first: top-1 {_w(b['top1'])}; rank percentile "
+                      f"{_ci(b['rank_percentile'])}")
     if e.get("B2"):
         _b2_table(e["B2"]["acc"], "E on B2", e["B2"].get("vs_shared"))
         for k, r in e["B2"]["resid"].items():
@@ -703,8 +903,16 @@ def _resid_table(r, title):
               + (f"   V - base {_ci(x['v_minus_base'], 4)}" if "v_minus_base" in x else ""))
     if "offline" in r:
         o = r["offline"]
-        print(f"  offline: {o['pairs_used_mean']:.1f} pair encodes per prompt = {o['x_ctx_mean']:.2f} x one context "
-              f"encode (in tokens); measured {o['t_adj_mean_s']:.1f} s adjacent, {o['t_tg_mean_s']:.1f} s true-gap")
+        print(f"  offline, pair encodes per prompt: {o['pairs_used_mean']:.1f} for THIS passage order "
+              f"(= {o['x_ctx_mean']:.2f} x one context encode, in tokens); {o['pairs_order_free_mean']:.1f} for a "
+              f"store that serves any order (= {o['x_ctx_order_free_mean']:.1f} x). The content score needs one "
+              f"gap-only encode per pair on top (x2). top1/top2 still need every pair encoded to rank them.")
+        print(f"  storage of the order-free store, in copies of the base K/V per passage: "
+              f"{o['storage_copies_all_mean']:.1f} (all deltas), {o['storage_copies_top2_mean']:.1f} (top-2 kept), "
+              f"{o['storage_copies_top1_mean']:.1f} (top-1 kept)")
+        print(f"  actually encoded here: {o['pairs_encoded_adj_mean']:.1f} adjacent pairs + "
+              f"{o['gap_encodes_mean']:.1f} gap-only controls ({o['t_adj_mean_s']:.1f} s), "
+              f"{o['pairs_encoded_tg_mean']:.1f} true-gap pairs ({o['t_tg_mean_s']:.1f} s)")
 
 
 def _b2_table(b2, title, vs_shared=None, flops=None):
