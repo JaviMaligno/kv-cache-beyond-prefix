@@ -522,6 +522,10 @@ def report_f(f):
         for name, d in f1.items():
             if name.startswith("_") or not d.get("n"):
                 continue
+            if ": " in name:   # a split of a family (direction, order, distance): one line
+                print(f"   split {name}: n={d['n']}, valid pairs {d['n_valid']}; leak among them: "
+                      + ", ".join(f"{arm} {a['leak']['k']}/{a['leak']['n']}" for arm, a in d["arms"].items()))
+                continue
             print(f"\n-- F1 {name}: n={d['n']}, valid pairs {d['n_valid']}"
                   + ("" if d["usable"] else "  ** UNUSABLE on this model: no leak statement **"))
             print(f"   full  {d['full']} | answers new {w(d['full_new'])}")
