@@ -165,16 +165,257 @@ Fixed before the Kaggle run (`src/kvreuse/analyze.py`); everything is paired by 
   ordering, less pooled. Gaps smaller than that are reported as not detected, not as
   zero; the logit-based measures are there for exactly that case.
 
+## New methods: experiments C, D, E (branch `new-methods`)
+
+A, B1 and B2 all cache each chunk **in isolation** and then repair it. The three
+experiments below change what is cached, each along a different axis. Their arms and
+results live next to the old ones and do not touch them (`src/kvreuse/methods.py`,
+`run_new.py`, `data_new.py`; analysis pre-registered in `analyze.py` before any GPU
+run). Prior-art notes come from a literature check on 2026-12-02 and should be
+re-read against the papers before publishing.
+
+### C, stale-context reuse (the API user's case)
+
+Prompt: `[system + instruction][volatile header][passages][question]`. Call 1 computes
+everything with header `H_old`. Call 2 arrives with `H_new`. A prefix cache discards
+everything after the header. Here the passages' K/V are taken from call 1 **as they
+are** (they attended to `H_old`), and only the header and the question are computed.
+
+| arm | context cache for call 2 | recomputed (of header + passage tokens) |
+|---|---|---|
+| `full` | true computation with `H_new` | 1 |
+| `stale` | prefix reused, `H_new` computed (it only reads the prefix, so it is exact), passages copied from call 1; if the header's token count changed, their keys are re-rotated by the shift | header only, about 0.5 % at 6000 tokens |
+| `stale_blend5` | `stale` + the 5 % of passage tokens with the largest value deviation at layer 1 recomputed (same rule as `blend`) | header + 5 % |
+| `rerot` | passages cached in isolation and re-rotated (existing code); prefix and header exact | header only |
+| `old` | call 1's own cache and header answering the same question | 0 (a yardstick, not a method) |
+
+`old` measures how far apart two **true** computations are when only the header
+differs; `stale` should be read against it, not against zero.
+
+* **C1, unrelated edit.** Header `Request id: 48213. Date: Tuesday 3 March 2026, 09:14.`
+  vs another id and date (real calendar dates, seeded per item). Passages, questions,
+  truncation and the primary subset are A's (LongBench hotpotqa + 2wikimqa). Metrics:
+  F1/EM, same text, KL(full ‖ arm) on the first token, `tf_lp_full`, and the per-layer
+  K/V cosine distance of the reused passages to the true ones, next to the
+  isolated-cache profile.
+* **C2, leak test.** Header `Reference code: 48213. User: Marta Kowalczyk. Date: Tuesday
+  3 March 2026, 09:14.`; every field changes between the calls and the question asks
+  for one of them (three families, cycling by item: the code, the user name, the
+  weekday). Old and new values always differ (for names, first and last name both
+  differ) and neither occurs in the passages (whole-word check). Passages are
+  LongBench hotpotqa capped at 2000 tokens and stay in the prompt. Each answer is
+  labelled `new` / `old` / `both` / `neither` by strict whole-word match of the whole
+  value. `full` must say `new` and `old` must say `old` for the test to mean anything.
+* **C3, instruction edit.** The header is a format instruction that flips between the
+  calls: `Format: answer in one word.` ↔ `Format: answer in a full sentence.` (family
+  `length`: ≤ 3 words counts as short, ≥ 5 as a sentence, 4 as neither) and
+  `UPPERCASE letters only` ↔ `lowercase letters only` (family `case`: every letter in
+  that case). Both directions. LongBench 2wikimqa passages capped at 2000 tokens. The
+  label says which instruction the answer follows.
+
+**Versus PIE, PatchKV, KVShare and the KV-repair line.** Those edit or repair the K/V
+around a change and report quality after their repair; "direct KV reuse" appears as
+the baseline to beat. C does not propose a repair. It isolates the case they do not
+separate, an edit that is **unrelated** to what follows it, and asks two things they
+do not report: how far the stale K/V are from the true ones layer by layer compared
+with an isolated cache, and whether the **old value leaks into the answer** when the
+question does depend on the edited block (C2, C3).
+
+### D, layer-split reuse (a dial by layers instead of by tokens)
+
+Offline, each passage is encoded in isolation after the shared system+instruction
+prefix (exactly the `shared` arm's encoding) and the store keeps the K/V of layers
+< k plus the hidden states entering layer k. Online, the passages are assembled (keys
+re-rotated to their true positions) and layers k…L−1 run for **all** context tokens,
+starting from the stored hidden states, with full causal attention across passages.
+The question is computed normally: it reads isolated K/V below layer k and recomputed
+K/V from k up.
+
+| arm | what runs online | `flops_frac` |
+|---|---|---|
+| `split{k}`, k ∈ {6, 12, 18, 24, 30} of 36 (scaled to the model's depth: 4, 8, 12, 16, 20 of 24 on the 0.5B model) | layers k…L−1 for every context token | (L−k)/L |
+| `split12b15` (split + blend) | layer 12 for every token (the first layer with cross-passage attention); at layer 13 the value deviation against the isolated V picks the top 15 % of tokens, which continue through layers 14…L−1 | (n + (L−k−1)·0.15n)/(L·n) ≈ 0.12 |
+
+Run on A's items with `full`, `rerot`, `shared` and `blend15` re-run on the same items
+for pairing, and on B2 (TREC, 16 and 32 demos, 3 orderings) with `full` and `shared`.
+`split30` costs 6/36 = 0.17 of the layer-work, the same as `blend15`: that pair is the
+pre-registered equal-cost comparison of the two dials (deep layers for all tokens vs
+all layers for few tokens).
+
+**Versus CoMem and EncBank (and DeFormer before them).** They also encode the lower
+layers per chunk in isolation and the upper layers jointly, but with a trained
+adapter (LoRA) that teaches the upper layers to work from isolated lower layers. D is
+**training-free**, keeps the lower-layer **K/V** so that the question still attends to
+them at those layers, re-rotates RoPE keys instead of re-encoding positions, and
+reports the whole cost-quality curve over k next to a token-selective method at equal
+cost.
+
+### E, pairwise-additive deltas (links that add up instead of a chain)
+
+A prefix cache keys a chunk by everything before it: one indivisible link. E tests an
+expansion by interactions instead:
+
+    K/V(i | passages before i)  ≈  base(i) + Σ_j delta(i|j)
+
+* `base(i)` = K/V of passage i encoded as `[prefix][i]` (the `shared` encoding).
+* `delta(i|j)` = K/V of i encoded as `[prefix][j][i]`, minus `base(i)`. Keys are brought
+  to a common position before subtracting: in the pair, i sits `len(j)` positions
+  later than in `base`, so the pair's keys are rotated by −len(j); values are
+  subtracted directly. The sum is formed at the common position and rotated once to
+  i's true position. Rotation is linear, so rotating and subtracting commute (test E3).
+* **Gap mismatch, stated plainly.** The pair is encoded with j immediately before i. In
+  the real prompt j usually ends farther back, with other passages in between, and
+  the prefix is farther from both. Under RoPE the attention of i to j depends on that
+  distance, so `delta(i|j)` is j's effect at distance zero standing in for its effect
+  at the true distance. The arm `add_all_tg` removes that mismatch as an upper bound:
+  base and pairs are encoded at the **true** positions of i and j (the positions in
+  between are left empty). It is not cacheable across prompts.
+
+| arm | assembled K/V of passage i | pair encodes |
+|---|---|---|
+| `shared` (= base only) | base(i) | 0 |
+| `add_all` | base + every delta(i\|j), j < i | m(m−1)/2 |
+| `add_top1`, `add_top2` | base + the 1 or 2 deltas with the largest value-delta norm for that i | the same pairs must exist to rank them |
+| `add_mean` (diagnostic, not in the original plan) | base + the **mean** of the deltas | same |
+| `add_all_tg` | true-gap base + true-gap deltas | m(m−1)/2, not reusable |
+
+Value-delta norm of (i|j) = sqrt of the layer-mean of ‖ΔV_l‖² / ‖V_base,l‖². `add_mean`
+was added after the first CPU checks: if every delta carries a component that only
+says "something precedes me", `add_all` counts it i−1 times and the mean counts it
+once.
+
+Reported: **(a)** the additivity residual per layer (relative squared error of the
+assembled K/V to the true in-context K/V over passages 2…m) for base, all, mean,
+top1, top2, the true-gap variants and `oracle1`, the single predecessor that minimises
+the residual when chosen with the truth; **(b)** the delta-norm matrix as an empirical
+dependency graph on HotpotQA distractor (10 paragraphs, all ordered pairs encoded):
+does the gold supporting pair have the largest mutual delta, against chance 1/45 and
+against a length-only baseline; **(c)** F1 and the paired distances to `full` on those
+items and on A's items; **(d)** B2 with demos. The offline cost is logged per prompt
+(`pairs`: pair encodes, token-forwards, seconds, and `x_ctx` = pair token-forwards in
+units of one context encode). Each pair encode costs len(i) token-forwards because j's
+own K/V in `[prefix][j][i]` are `base(j)`, already cached.
+
+**Versus Superposition Prompting and Graph-KV.** Those declare a dependency
+structure up front (a fork-join DAG of documents, or a graph given by the data) and
+encode each node with attention restricted to its parents; Graph-KV fine-tunes the
+model for it. E keeps the model frozen, never restricts attention, and does not
+declare the graph: the cached objects are a per-passage base and a per-pair
+correction, the link between passages is pairwise and order-free, and the dependency
+graph is **read off** the delta norms. Whether second-order interactions are small
+enough for this to work is exactly what the residual measures.
+
+### Validation of the new mechanics (`tests/test_new_methods.py`, 0.5B, CPU, fp32)
+
+| check | what it can catch | result |
+|---|---|---|
+| C1 `H_new == H_old`: stale vs full | plumbing | max abs logit diff 1.4e-05 |
+| C2 reused passage K/V, rotated back by the header shift (29 → 26 tokens), vs HF's own forward with `H_old` | the stale cache is the call-1 computation; rotation by a negative shift | max abs KV diff 3.1e-05; vs the true (`H_new`) K/V: layer 0 exact, deeper layers differ (V cos dist up to 1.2e-03) |
+| C3 stale + recompute all passage tokens vs full | plumbing of the blend path | max abs logit diff 2.2e-05 |
+| D1 split at k = 0 vs full | re-entry from stored embeddings | max abs logit diff 2.3e-05 |
+| D2 split at k = L vs `shared` | nothing recomputed | KV identical, logit diff 0 |
+| D3 one chunk, re-enter at layers 1, 8, 12, 23 of 24 vs full | hidden-state capture and layer re-entry | max abs KV diff 4.9e-05, logit diff 1.7e-05 |
+| D4 three chunks, k = 8 | which layers change | layers < k identical to `shared`; layer k equal through re-rotation (3.1e-05); upper-layer V distance to full 0.155 → 0.055 |
+| D5 split + blend | selection and cost | blend 100 % equals split; unselected rows keep the isolated K/V |
+| E1 two passages: base(2) + delta(2\|1) vs true K/V (adjacent and true-gap) | the delta algebra end to end | rel. 2.2e-07 of max abs K; logit diff ≤ 2.1e-05 (base alone is off by 10 in absolute K/V) |
+| E2 dependent passage after a related vs an unrelated passage | delta responds to content | 0.463 vs 0.356. **The delta after an unrelated passage is smaller but not small** (77 % of the related one): most of a delta is "something precedes me" |
+| E3 R(a−b) = R(a) − R(b), R(−d)R(d) = I, on random tensors and on a real delta | linearity, negative rotation | ≤ 4.8e-07 random, 1.5e-05 on real keys over all layers |
+| E4 three passages | variants, pair counts, oracle ≤ top1 | passes; already here `add_all` (V residual 0.10) is worse than `add_mean` and `add_top1` (0.023), all better than base (0.20) |
+| E5 additive `base` cache vs `shared` | same object | identical |
+
+### What the CPU smoke already shows (0.5B model, 2–6 items per part: not a result)
+
+Read these as "the pipeline produces sensible numbers", nothing more; the 3B run
+decides.
+
+* **C**: on 4 C1 items `stale` gave the same text as `full` 4/4, KL 0.0002 (`old`, the
+  yardstick: 0.0002; `rerot`: 2.19), recomputing 1.9 % of the tokens. On 6 C2 items
+  `full` answered the new value 5/6, `stale` 5/5 of those with 0 leaks, and `old`
+  answered the old value 6/6.
+* **D**: on 4 items, KL to `full` was 1.42 for `shared`, about the same for splits at
+  k = 12, 16, 20 of 24 (1.47, 1.50, 1.44) and only dropped for k = 8 and 4 (0.52, 0.41):
+  recomputing the top half of the stack did not help on this model.
+* **E**: plain additivity fails. Summing all deltas is far worse than no delta at all
+  (value residual 0.90 vs 0.10 for base on the graph items; 53 vs 0.32 with 32 TREC
+  demos), and removing the gap mismatch (`add_all_tg`) does not rescue it. One delta
+  helps: `add_top1` and `add_mean` cut the residual about 3× (0.035 and 0.031 vs 0.099)
+  and `add_top2` is already worse than `add_top1`. Together with test E2 this says a
+  delta is mostly a component common to "any predecessor" plus a smaller specific
+  part, so deltas do not add; they are closer to interchangeable.
+
+### Pre-registered analysis of C, D, E
+
+Written in `analyze.py` (module docstring) before any GPU run; everything is paired by
+item, with the same bootstrap/Wilcoxon/McNemar/Holm machinery as A–B2.
+
+* **C1**: every arm vs `full` on the same item (F1 difference, same text, KL,
+  `tf_lp_full`), per dataset and pooled, primary subset as in A. Pre-registered
+  reading: `stale` is "indistinguishable from full at task level" only if the 95 % CI
+  of F1(stale) − F1(full) lies inside ±0.03. `old` is shown as the yardstick. Per-layer
+  K/V distance, stale next to rerot. Stale KL split by header shift = 0 / ≠ 0.
+* **C2, C3**: label rates per arm with Wilson CIs; primary = among items where `full`
+  answers `new`, the rate at which `stale` answers `new` and its **leak rate** (`old`
+  or `both`); exact McNemar full vs stale.
+* **D**: the A analysis on the D rows, the cost-quality curve, and paired contrasts
+  (each split vs `shared`; the split closest in `flops_frac` to `blend15` vs `blend15`;
+  split+blend vs both), Holm-corrected. B2: accuracy per arm, vs `full` and vs `shared`.
+* **E**: residual table with paired CIs of residual(variant) − residual(base); gold-pair
+  statistics (top-1 vs chance by exact binomial, MRR, rank percentile, length baseline,
+  directed version); the A analysis plus each `add_*` vs `shared`; B2 as in D.
+
+### Sizes and GPU cost of C + D + E
+
+Defaults of the Kaggle script (and of `kvreuse.run`), chosen to keep the three
+experiments near 4 GPU-h. Where they are smaller than the original plan it says so.
+
+| part | default | plan | per unit on a T4 (estimate) | GPU-h |
+|---|---|---|---|---|
+| C1 | 100 per dataset (200 items) | 200 per dataset | 13.5 s/item | 0.75 |
+| C2 | 200 items, passages capped at 2000 tokens | 200 | 5 s/item | 0.28 |
+| C3 | 80 items, 2000 tokens | not fixed | 8 s/item (sentence-length answers) | 0.18 |
+| D on A's items | 100 per dataset (200 items) | 200 per dataset | 25 s/item | 1.41 |
+| D on B2 | 2 k × 3 orderings × 8 arms × 100 questions | 300 questions | 0.21 s/question | 0.28 |
+| E graph (HotpotQA distractor) | 120 items | 200 | 16 s/item (135 pair encodes) | 0.53 |
+| E on A's items | **20 per dataset (40 items)** | 200 per dataset | 47 s/item | 0.52 |
+| E on B2 | 2 k × 3 orderings × 7 arms × 100 questions | 300 questions | 0.21 s/question + pair encodes | 0.33 |
+| **total** | | | | **≈ 4.3 GPU-h (≈ 2.2 h wall on 2 × T4); ×1.3 pessimistic ≈ 5.6** |
+
+E on A's items is the one cut hard, because **pair encodes dominate**: a 6000-token
+prompt with about 10 passages needs 45 pair encodes for the adjacent scheme and 45
+more for the true-gap bound, 4 to 4.5 context-encodes each (measured `x_ctx`), so one
+item costs about 14 full prefills. At 200 per dataset E alone would take about
+5 GPU-h. The additivity residual and the graph test do not need those long items;
+the 40 items are there to check that the picture holds at A's context length. With the
+plan's sizes for C and D (`KV_N_C1=200 KV_N_D=200 KV_N_D_B2=300`) the run is about
+7 GPU-h.
+
+How the estimate was derived: the CPU smoke of the bundled script (0.5B, fp32,
+1500-token contexts, 24 min) gives each part's wall time in units of its own `full`
+prefill (C1 4.1, C2 3.8, C3 6.7, D 7.7, E graph 15.2, E on A 14.4 prefills per item).
+Those units are multiplied by the T4 full-prefill time **measured** in the 2026-12-01
+run (3.3 s at about 5900 context tokens, 3B fp16; about 1.1 s at 2000) and corrected
+where the GPU is overhead-bound instead of FLOP-bound: answers cost about 0.5–0.6 s
+per arm (question prefill, decode at about 35 ms/token, teacher-forced pass), a short
+pair encode about 0.07 s whatever its length, and B2-style questions 0.21 s each (B2
+took 19 min per GPU for 5400 questions). The CPU machine was loaded during the smoke
+(load average about 15), so the ratios are rough; the ×1.3 bound covers that.
+
 ## Running
 
 ```bash
 uv sync
-uv run pytest -s tests/                      # V0-V5, T1-T5, arms, parsers + end-to-end smoke (~5 min on CPU)
-KVREUSE_SKIP_SMOKE=1 uv run pytest -s tests/ # validation only (~1 min)
+uv run pytest -s tests/                      # validation + both end-to-end smokes (~25 min on CPU)
+KVREUSE_SKIP_SMOKE=1 uv run pytest -s tests/ # validation only: V0-V5, T1-T5, C1-C3, D1-D5, E1-E5 (~5 min)
 
 # local run (CPU, small model, short contexts)
 uv run python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
     --n-a 3 --n-b1 3 --n-b2 3 --b2-seeds 0 --max-ctx 1500 --out results/smoke-cpu
+
+# the new experiments (each part has its own size flag; 0 skips it)
+uv run python -m kvreuse.run --exp C,D,E --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
+    --n-c1 2 --n-c2 6 --n-c3 4 --c2-max-ctx 800 --n-d 2 --n-d-b2 5 --n-e-graph 3 --n-e 1 --n-e-b2 5 \
+    --b2-seeds 0 --max-ctx 1500 --out results/smoke-new
+uv run python -m kvreuse.analyze results/smoke-new
 ```
 
 This Mac is Intel (x86_64), so torch is capped at 2.2.2 and therefore
@@ -190,6 +431,11 @@ kaggle kernels push -p kaggle/kv-beyond-prefix
 
 * Model: `Qwen/Qwen2.5-3B-Instruct`, fp16, SDPA (T4: no bf16, no FlashAttention-2).
   Override with env `KV_MODEL`.
+* **Which experiments run: env `KV_EXPS`** (comma separated, from `A,B1,B2,C,D,E`).
+  The bundled script now defaults to `C,D,E`; set `KV_EXPS=A,B1,B2` to reproduce the
+  2026-12-01 run. Sizes of C/D/E: `KV_N_C1`, `KV_N_C2`, `KV_N_C3`, `KV_C2_MAX_CTX`,
+  `KV_N_D`, `KV_N_D_B2`, `KV_N_E_GRAPH`, `KV_N_E`, `KV_N_E_B2` (see the size table
+  above). Shards: `results/{C,D,E}_shard{g}of2.jsonl`, resumable like the others.
 * Two worker processes, one per GPU (`CUDA_VISIBLE_DEVICES`), sharding items (A, B1)
   or (k, seed) configs (B2). Progress: one flushed line per block with done/total,
   s/unit, elapsed and ETA. Full logs in `/kaggle/working/logs/worker{g}.log`.
@@ -197,8 +443,12 @@ kaggle kernels push -p kaggle/kv-beyond-prefix
   unit. A rerun skips finished units. Across kernel versions, attach the previous
   version's output as an input and its `results/*.jsonl` are copied in first.
 * Smoke: `KV_SMOKE=1` (or `--smoke`) runs 3 items per LongBench dataset, 5 B1 items
-  and 5 TREC questions per config (seed 0), into `results_smoke/`.
-* **Estimated cost of the full run: about 3.1 GPU-h (about 1.6 h wall on 2 × T4), with a
+  and 5 TREC questions per config (seed 0), into `results_smoke/`. For C, D, E: 2 C1
+  and 2 D items per dataset, 6 C2, 4 C3, 3 graph items, 1 E item per dataset and 5
+  TREC questions per config.
+* **Estimated cost of C + D + E: about 4.3 GPU-h (about 2.2 h wall on 2 × T4)**, see
+  the size table above.
+* **Estimated cost of the A/B1/B2 run (measured afterwards: 117.6 min wall): about 3.1 GPU-h (about 1.6 h wall on 2 × T4), with a
   pessimistic bound of about 4.7 GPU-h (about 2.4 h wall).** Kaggle smoke: about 10–15
   min, mostly pip and the 6 GB model download. How it was derived: in the CPU smoke
   (0.5B, fp32, 1500-token contexts, 3 items each) A took 4.8 min, B1 3.1 min and B2
@@ -226,8 +476,11 @@ src/kvreuse/core.py     manual forward, KV store, re-rotation, encode_chunk, gre
 src/kvreuse/arms.py     arms, context assembly, run_prompt
 src/kvreuse/data.py     LongBench / HotpotQA / TREC loaders
 src/kvreuse/run.py      sharded, resumable experiment runner
-src/kvreuse/analyze.py  pre-registered paired analysis (bootstrap, Wilcoxon, McNemar, Holm)
-tests/                  V0-V5 + T1-T5 validation, scorer tests, end-to-end smoke
+src/kvreuse/methods.py  C stale-context reuse, D layer-split reuse, E pairwise-additive deltas
+src/kvreuse/data_new.py C headers (C1/C2/C3) and E's HotpotQA-distractor graph items
+src/kvreuse/run_new.py  runners for C, D, E (dispatched from run.py)
+src/kvreuse/analyze.py  pre-registered paired analysis (bootstrap, Wilcoxon, McNemar, Holm), A-E
+tests/                  V0-V5 + T1-T5 validation, C/D/E exactness tests, scorer tests, two end-to-end smokes
 kaggle/                 build.py, run_template.py, kv-beyond-prefix/{run.py,kernel-metadata.json}
-RESULTS.md              results (placeholder until the Kaggle run)
+RESULTS.md              results of the 2026-12-01 run (A, B1, B2); C, D, E not run on GPU yet
 ```

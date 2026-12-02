@@ -122,3 +122,8 @@ accuracy and well-formed rate in the analysis output.
 Reference: APE reports about a 49 % drop for **naive parallel encoding** in ICL; only
 the `parallel` arm is that setting (without temperature/scale). The other reuse arms
 use sequential re-rotated positions and are not directly comparable to that figure.
+
+## C, D, E (branch `new-methods`)
+
+Not run on GPU yet. Mechanics validated on CPU (README, "Validation of the new mechanics");
+analysis pre-registered in `src/kvreuse/analyze.py`; estimated cost about 4.3 GPU-h.
