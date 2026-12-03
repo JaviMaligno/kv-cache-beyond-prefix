@@ -43,13 +43,19 @@ MAX_CTX = os.environ.get("KV_MAX_CTX", "6000")
 EXPS = os.environ.get("KV_EXPS", "C,D,E")
 
 
-def install_pkg():
+def install_pkg(write=True):
+    """Only the main process writes the package. Workers just import it: two workers
+    rewriting the files while the other imports them raced once (2026-12-03, a worker
+    read a half-written run.py and died with ImportError)."""
     root = os.path.join(WORK, "kvreuse_src")
     d = os.path.join(root, "kvreuse")
-    os.makedirs(d, exist_ok=True)
-    for name, src in PKG.items():
-        with open(os.path.join(d, name), "w") as f:
-            f.write(src)
+    if write or not os.path.isdir(d):
+        os.makedirs(d, exist_ok=True)
+        for name, src in PKG.items():
+            tmp = os.path.join(d, name + ".tmp")
+            with open(tmp, "w") as f:
+                f.write(src)
+            os.replace(tmp, os.path.join(d, name))
     sys.path.insert(0, root)
 
 
@@ -113,7 +119,7 @@ def exp_args():
 
 
 def worker(g, n):
-    install_pkg()
+    install_pkg(write=False)
     from kvreuse.run import main as run_main
 
     run_main(["--exp", EXPS, "--model", MODEL, "--device", DEVICE,
