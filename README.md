@@ -1262,6 +1262,111 @@ questions per dataset instead of all 50 (every unit still logs one timed build);
 repair arm in I2; no separate "recompute the memo" arm in I1's alias family. The
 cheapest lever if it runs long is `KV_N_I2=40` (−0.53 GPU-h).
 
+## Experiment J (branch `new-methods`): what a cache-chosen block order costs in quality
+
+**Status: code, tests and a 0.5B CPU smoke only; not run on the 3B model.**
+
+**The mechanism is not ours.** Reordering prompt content so that it follows an already
+cached prefix is published: CacheWeaver (arXiv 2606.19667), ContextPilot (arXiv
+2511.03475), KaleidoKV (arXiv 2611.19253). What J adds is a measurement those papers do
+not give: the per-item quality cost of such orders where order is known to matter
+(few-shot with the most similar demo last, multi-document QA), next to the hit rate
+each order buys. Pre-registration: docstring of `src/kvreuse/analyze_j.py`.
+
+Unlike A–I, **nothing is approximated**: every arm is a full, exact prefill of a valid
+prompt with the same blocks. Only their order changes.
+
+| arm | order of the blocks |
+|---|---|
+| `app` | the application's: few-shot = most similar demo last; retrieval = BM25 rank; LongBench = dataset order |
+| `hash` | sorted by the SHA-1 of the block text (stateless) |
+| `pop` | most popular first, popularity frozen after the first 10 % of the trace |
+| `best` | the longest cached path made of the request's blocks (prefix trie, entries expire after 200 requests), the rest by popularity: what the simulated cache chose for that request |
+| `pin` | `pop` with the most relevant block moved next to the question |
+| `rand1`, `rand2` | two random orders: the noise floor |
+
+| setting | items | blocks | hit rate of `app` / `hash` / `pop` / `best` / `pin` in the simulation (% of block tokens, evaluated requests) |
+|---|---|---|---|
+| `fewshot8`: TREC, dense selector, 8 of 64 | 1,500 | 8 demos, about 135 tokens | 12.8 / 28.0 / 30.6 / 42.9 / 26.3 |
+| `fewshot16`: TREC, dense selector, 16 of 256 | 1,500 | 16 demos, about 270 tokens | 4.1 / 10.7 / 11.7 / 20.0 / 10.7 |
+| `mhr`: MultiHopRAG, BM25 top 10 of 7,395 passages | 850 | 10 passages, about 2.2k tokens | 6.2 / 12.2 / 18.2 / 22.6 / 14.2 |
+| `hotpot`: HotpotQA distractor, the question's 10 paragraphs ranked by BM25 | 500 | about 1.4k tokens | 0 for every arm: the sets of different questions do not overlap, so `pop` and `best` are copies of `hash` |
+| `longbench`: hotpotqa + 2wikimqa at 6,000 tokens | 150 per dataset | A's passages | no trace: `app`, `hash`, `rand1`, `rand2` only |
+
+The few-shot selector is the **dense** one (cosine of Qwen3-Embedding-0.6B question
+embeddings), not the Jaccard selector of E's dynamic few-shot: the simulation showed that
+a lexical selector repeats its lists and makes the baseline look already cached (63.5 %
+against 18.7 % unbounded).
+
+**Where the orders come from (decision).** They are precomputed on CPU by
+`scripts/make_j_orders.py` and shipped inside the package (`src/kvreuse/j_orders_data.py`,
+420 kB), because the dense selector needs an embedding model that should not be
+downloaded on Kaggle. Each policy runs as its own cache over the whole trace (3,000
+few-shot requests, 2,556 MultiHopRAG questions); the evaluated items are the **last**
+requests (a warm cache). The generator replays every shipped order through a fresh trie
+before writing, and the whole-trace hit rates equal the CPU simulation's (test D1). At
+run time the texts are rebuilt from the datasets and checked against stored fingerprints;
+the only new download is MultiHopRAG, fetched by the main process before the workers go
+offline. Arms with the same order for an item are computed once and copied.
+
+**Analysis**, paired against `app`: accuracy (few-shot) or F1 (QA) difference in points
+with a bootstrap CI; **margin fixed in advance: an arm is acceptable iff the lower bound
+is above −2 points**; flip rate (the answer changes) against the floor (rand1 vs rand2);
+breakdown by where the most relevant block lands and, for `mhr` and `hotpot`, by whether
+a supporting block moved into the middle third; and the cost-benefit table (hit rate
+bought, quality lost). **Primary contrasts: `best` − `app` on `fewshot8`, `fewshot16` and
+`mhr`; `hash` − `app` on `hotpot` and `longbench`. Everything else is secondary**, shown
+uncorrected. Power is stated in the docstring: `hotpot` (500) and `longbench` (300) are
+too small to show an arm acceptable unless it is slightly better than `app`; they are
+there for the flip rates and the position analysis.
+
+| test | what it checks |
+|---|---|
+| `tests/test_order_sim.py` S1–S5 (written first) | trie and TTL; every policy a permutation; `hash` depends only on the set; `pin` = popularity with the most relevant block last; best path vs a greedy dead end; hits never above the pairwise bound |
+| `tests/test_order_data.py` D1–D3 | shipped document: sizes, arms, whole-trace hit rates = the CPU simulation; items: permutations, `hash` = SHA-1 order of the block texts, `pin` ends with the most relevant block, HotpotQA `pop` = `best` = `hash`; position buckets |
+| `tests/test_smoke_j.py` | all five settings end to end, copies, analysis, resume |
+
+### What the 0.5B CPU smoke of J shows (sanity only, not a result)
+
+The bundled script on CPU (`KV_SMOKE=1 KV_DEVICE=cpu KV_MODEL=Qwen/Qwen2.5-0.5B-Instruct
+KV_MAX_CTX=1500 KV_EXPS=J KV_N_J_FEWSHOT=60`), fp32, 23 min, 0 non-finite answers: 60
+questions per few-shot setting, 3 MultiHopRAG, 3 HotpotQA, 2 LongBench items. A model six
+times smaller and, outside few-shot, a handful of items: it shows the pipeline runs
+(all arms, copies of identical orders, position and support breakdowns, the cost-benefit
+table), not what the order costs.
+
+| few-shot, n = 60 | `app` accuracy | random-order floor (rand1 vs rand2 disagree) | `best` − `app`, points | `best` changes the label | `pin` changes the label | hit rate `app` → `best` |
+|---|---|---|---|---|---|---|
+| k = 8 of 64 | 43.3 | 30.0 % [18.3, 41.7] | +8.3 [−1.7, +18.3] | 30.0 % | 11.7 % | 12.8 → 42.9 |
+| k = 16 of 256 | 51.7 | 30.0 % [18.3, 41.7] | +6.7 [−5.0, +18.3] | 21.7 % | 23.3 % | 4.1 → 20.0 |
+
+On this small model the answer is very sensitive to ANY order (two random orders give a
+different label on 30 % of the questions) and the application's "most similar last" is
+not better than a random order (rand1 − app +8.3 and +6.7 points), so there is no
+relevance-order advantage for a cache-chosen order to lose; with 60 items every interval
+is ±10 points wide. Whether the 3B model behaves the same is the question of the run.
+The other three settings have 2 or 3 items and only confirm the plumbing: in HotpotQA
+`pop` and `best` are copies of `hash` (computed once), `pin` puts the top-ranked passage
+last, and the support breakdown is filled.
+
+### GPU cost of J (Qwen2.5-3B, fp16, 2 × T4; estimates)
+
+| setting | calls | s/call | GPU-h |
+|---|---|---|---|
+| `fewshot8` + `fewshot16` | 3,000 items × 7 arms | 0.35 | 2.04 |
+| `mhr` | 850 × 7 | 1.5 | 2.48 |
+| `hotpot` | 500 × 5 distinct orders | 1.1 | 0.76 |
+| `longbench` | 300 × 4 | 3.7 | 1.23 |
+| **J** | | | **≈ 6.5 GPU-h (about 3.3 h wall); ×1.3 pessimistic ≈ 8.5** |
+
+`KV_EXPS=J`; **few-shot only: `KV_J_SETTINGS=fewshot8,fewshot16`, about 2.0 GPU-h** (the
+design's 1.75 plus the pinned arm). Sizes: `KV_N_J_FEWSHOT`, `KV_N_J_MHR`, `KV_N_J_HOTPOT`,
+`KV_N_J_LONGBENCH`. Against the design this was written from: one arm added (`pin`), so
+MultiHopRAG is 850 questions instead of 1,000 and LongBench 150 per dataset instead of
+200 to stay under 7 GPU-h; the greedy-trie order (4–6 points of hit rate below the best
+path in the simulation) is simulated but not run as an arm; ContextPilot's annotation arm
+(the cache-chosen order plus a line restoring the relevance ranking) is not built.
+
 ## Running
 
 ```bash
@@ -1272,6 +1377,7 @@ uv run pytest -s tests/test_e_composition.py # E's second amendment only: odds-n
 uv run pytest -s tests/test_boundary.py tests/test_probes.py  # F and G: F1-F8, P1-P9 (~4 min)
 uv run pytest -s tests/test_primed.py                         # H: H1-H5 (~2 min)
 uv run pytest -s tests/test_mechanism.py tests/test_reporting_fixes.py  # I: M1-M5; reporting fixes R1-R5
+uv run pytest -s tests/test_order_sim.py tests/test_order_data.py     # J: S1-S5, D1-D3 (no model, ~15 s)
 
 # local run (CPU, small model, short contexts)
 uv run python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
@@ -1311,6 +1417,10 @@ kaggle kernels push -p kaggle/kv-beyond-prefix
   family, 1 question per dataset for F2 (6 conditions) and F3, 3 + 3 G prompts. The
   final summary prints the F/G tables and the non-finite count (F3's per-depth arms
   included). About 1.85 GPU-h, see "Sizes and GPU cost of F + G".
+* **J: `KV_EXPS=J`.** Every arm is a full prefill; the block orders ship inside the bundle and
+  MultiHopRAG is fetched by the main process. `KV_J_SETTINGS=fewshot8,fewshot16` runs the
+  few-shot part only (about 2 GPU-h). Sizes `KV_N_J_FEWSHOT`, `KV_N_J_MHR`, `KV_N_J_HOTPOT`,
+  `KV_N_J_LONGBENCH`; `KV_SMOKE=1` runs 8 / 8 / 3 / 3 / 1+1 items. About 6.5 GPU-h.
 * **I: `KV_EXPS=I`.** Sizes `KV_N_I1` (per family), `KV_I1_MAX_PAR`, `KV_N_I2` (per LongBench
   dataset), `KV_N_I2_TIME`, `KV_I2_REPEATS`. Sharded (I1, then I2); `KV_SMOKE=1` runs 4 I1 items
   per family and 1 question per dataset in the six I2 conditions, timed. About 3.5 GPU-h.
@@ -1387,6 +1497,11 @@ src/kvreuse/mechanism.py   I: stale_target and its control, prefix_only, split_s
 src/kvreuse/data_i.py   I1 fresh mechanism items (alias, unit, removed), I2 prose blocks on LongBench items 150-199
 src/kvreuse/run_i.py    runner for I
 src/kvreuse/analyze_i.py   pre-registration (docstring) and analysis of I
+src/kvreuse/order_sim.py   J: prefix-trie simulation and ordering policies (CPU, token counts)
+src/kvreuse/j_orders_data.py  J: GENERATED block orders and simulated hit rates (scripts/make_j_orders.py)
+src/kvreuse/data_j.py   J: items rebuilt from the datasets in every arm's order
+src/kvreuse/run_j.py    runner for J (full prefill per order)
+src/kvreuse/analyze_j.py   pre-registration (docstring) and analysis of J
 tests/                  V0-V5 + T1-T5 validation, C/D/E exactness tests (test_new_methods, test_e_composition), F/G/H/I exactness tests (test_boundary, test_probes, test_primed, test_mechanism), reporting-fix tests, scorer tests, five end-to-end smokes
 kaggle/                 build.py, run_template.py, kv-beyond-prefix/{run.py,kernel-metadata.json}
 RESULTS.md              results on the 3B model: A, B1, B2 (2026-12-01), C, D, E (2026-12-02), F, G, H (2026-12-03)
