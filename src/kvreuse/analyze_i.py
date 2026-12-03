@@ -266,7 +266,7 @@ def report_i(res):
         for name, d in i1.items():
             if name.startswith("_") or not d.get("n"):
                 continue
-            if ": " in name:
+            if ": " in name and " [" not in name:
                 print(f"   split {name}: n={d['n']}, valid {d['n_valid']}; old answer among them: "
                       + ", ".join(f"{a} {x['old_answer']['k']}/{x['old_answer']['n']}" for a, x in d["arms"].items()))
                 continue

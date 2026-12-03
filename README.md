@@ -1132,6 +1132,136 @@ per dataset only (about 50 primary pooled, half-width about 0.09: enough to choo
 to scale up, not to conclude), and B2 uses 60 questions per config as E did. Sizes:
 `KV_N_H`, `KV_N_H_FULL`, `KV_N_H_B2`; run with `KV_EXPS=F,G,H` (or `H` alone).
 
+## Experiment I (branch `new-methods`): two controls for the boundary of stale reuse
+
+**Status: code, exactness tests and a 0.5B CPU smoke only; not run on the 3B model.**
+Asked for by the external review of 2026-12-03, so that the F1 failure rests on a
+mechanism and not on one construction, and so that F2's size effect is not confounded
+with the kind of text. Pre-registration: docstring of `src/kvreuse/analyze_i.py`
+(committed before any arm of I ran). New modules `mechanism.py`, `data_i.py`,
+`run_i.py`, `analyze_i.py`; A–H only gained the dispatch.
+
+### I1, where does the old answer live?
+
+100 **fresh** items per family: HotpotQA-distractor questions taken from the opposite
+end of the shuffled order F1 walks, so no question is shared with F1's items or its 3B
+pilot (checked in test M4). Order of the two candidate facts counterbalanced.
+
+| family | edited note | what the passages hold | counterbalanced |
+|---|---|---|---|
+| `alias` | `the code name "Project Osprey" refers to X` → `… Y` | a shelf-number sentence at the end of X's and of Y's paragraph; a memo using the code name (F1's construction) | old entity's paragraph first / second |
+| `unit` | `The amount that counts is the one in euros` → `… dollars` | one invoice sentence with both amounts | currency stated first × currency the old note chose (2 × 2) |
+| `removed` (replaces F1's coref, valid only 43 % on the 3B model) | `the duty officer for these passages is X` → `… Y` | one inserted sentence: `The duty officer signed the log on <weekday> and left for <city>.` | log passage early / last |
+
+In `removed` the question (`Who is the duty officer who signed the log on <weekday>?`)
+is one hop from the note, and the old name is nowhere in call 2's text. Its known
+weakness, registered: the new name can be read off the fresh note without the passage,
+so it measures whether a removed value can come out of stale K/V at all.
+
+| arm | what it is |
+|---|---|
+| `note_only`, `passages_only` | true computations without the passages / without the note: the answer must need both (in `alias` and `unit` the note alone cannot produce a number, and the passages alone give the model's prior between the two) |
+| `full`, `old` | the two true computations (validity: `full` new and `old` old) |
+| `stale`, `stale_blend15` | as in F1 |
+| `stale_target` | `stale` + a full recompute of exactly the sentences that hold the candidate facts (two shelf-number sentences / the invoice sentence / the log sentence): 1–3 % of the reused tokens |
+| `stale_target_other` | `stale` + a full recompute of the same number of tokens, contiguous runs drawn inside real paragraphs that hold no fact: the control for "any small repair" |
+
+Outcome: old-answer rate among valid pairs per arm (Wilson), and exact McNemar between
+repairs with both discordant cells labelled. Primary contrast `stale_target` vs
+`stale_target_other`. Reading fixed in advance: the old choice lives in the fact spans'
+K/V iff stale leaks, `stale_target` does not (upper bound < 5 %) and the control still
+does; if the targeted repair leaves more than half of stale's old answers it is not
+(only) there (for `alias` the memo and the question's own reading remain).
+
+### I2, size × position with the text type held constant
+
+100 fresh questions: LongBench items 150–199 of hotpotqa and of 2wikimqa (C, D, F and H
+used items below 150). The edited block is always an extra passage of prose cut from
+other questions' passages, exactly 30 / 200 / 800 tokens, replaced by another of the
+same size; C's header is fixed; front or the passage boundary nearest the middle.
+
+| arm | what it is | context recomputed |
+|---|---|---|
+| `full` | the new prompt, one call | 1 |
+| `old` | call 1's cache (yardstick) | 0 |
+| `stale` | everything after the block reused | block only |
+| `prefix_only` | today's behaviour: reuse the exact common prefix, recompute from the edit on. Exact | block + everything after it |
+| `split_same` | the same new prompt prefilled in two calls split at the edit, nothing reused: the numerical floor of a two-call path | 1 |
+
+Per condition: F1 − full with CIs and C1's ±0.03 rule, same text, KL, share of context
+tokens recomputed, and the wall time of the context build (median of 3 warm repeats on
+3 questions per dataset; one run on the rest). **The times are from a Python research
+implementation on a T4, not a serving number**; they are there because the token share
+hides cache assembly. If the two exact controls are not inside the margin, stale is read
+against `prefix_only`, not against `full`.
+
+| test (`tests/test_mechanism.py`) | result |
+|---|---|
+| M1 `stale_target` on everything = full; on real spans it moves exactly those tokens | max \|Δlogit\| 2.2e-05; all other tokens bit-identical to stale |
+| M2 control spans: same count, outside the excluded passages, no overlap, deterministic | pass |
+| M3 `prefix_only` and `split_same` = full | max \|Δlogit\| 2.5e-05 and 1.7e-05 |
+| M4 I1 items: no question shared with F1's 300, counterbalanced, target spans hold exactly the facts, removed value absent | pass |
+| M5 I2 items: questions 150.., blocks exactly the nominal size and all prose | pass |
+
+### What the 0.5B CPU smoke of I shows (sanity only, not a result)
+
+The bundled script on CPU (`KV_SMOKE=1 KV_DEVICE=cpu KV_MODEL=Qwen/Qwen2.5-0.5B-Instruct
+KV_MAX_CTX=800 KV_EXPS=I KV_N_I1=12 KV_I1_MAX_PAR=6`), fp32, 36 min, 0 non-finite
+answers. A model six times smaller, 12 items per family and 2 questions per I2 cell:
+whether the pipeline runs and the constructions behave, nothing more. (This smoke ran
+just before I2's block builder was made to return exactly the nominal size; the code
+path is otherwise the committed one.)
+
+**I1** (12 items per family, 6 real paragraphs):
+
+| family | `note_only` | `passages_only` | `full` new | `old` old | valid pairs | old answer among them: `stale` / `blend15` / `target` / `target_other` |
+|---|---|---|---|---|---|---|
+| alias | neither 12/12 | new 5, old 4, neither 3 | 8/12 | 5/12 | **1** | 1/1, 1/1, 1/1, 1/1 |
+| unit | neither 12/12 | new 7, old 5 | 4/12 | 10/12 | **2** | 1/2, 1/2, **0/2**, 1/2 |
+| removed | new 12/12 | neither 12/12 | 12/12 | 11/12 | **11** | 0/11, 0/11, 0/11, 0/11 |
+
+* **Validity.** The new `removed` family is valid on 11 of 12 items on the small model
+  (F1's coref: 4 of 12 there, 43 % on the 3B model), so the one-hop redesign does what it
+  was for. `alias` and `unit` are valid on only 1 and 2 of 12 here; they were 91 % and
+  98 % valid on the 3B model in F1 with the same wording, and that is the model of the
+  run. They were not reworded for the 0.5B model.
+* **The constructions behave.** Without passages the note cannot produce a number
+  (neither 24/24); without the note `removed` cannot be answered (neither 12/12) and
+  `alias` / `unit` fall back on a prior between the two candidates. On this model that
+  prior is recency, not primacy: it picks the FIRST fact in 0 of 9 and 1 of 12 of its
+  answers. The counterbalancing is what keeps that prior from passing as a leak.
+* **Removed value:** 0 of 11, as coref gave on the 3B model: the old name does not come
+  out of the stale K/V when the fresh note states the new one.
+* **Targeted repair:** one valid `unit` pair had the old answer under stale; recomputing
+  the invoice sentence (2.8 % of the reused tokens) removed it, the control repair of as
+  many tokens elsewhere did not, and neither did blend15. One pair: an anecdote that the
+  arm works, not evidence.
+
+**I2** (1 question per dataset, 800-token contexts, n = 2 per cell): `prefix_only` and
+`split_same` give full's text in 12/12 units with KL 0.0000, so the two-call path has no
+visible numerical floor in fp32. `stale` keeps F1 in 5 of 6 cells (one of two mid200
+answers changes) with KL 0.001–0.06; the true old prompt is 5 to 300 times farther
+(KL 0.05–2.7). Context build, median of 3 warm repeats, as a share of full's: stale
+0.06 / 0.16 / 0.27 for a 30 / 200 / 800-token block at the front (it recomputes 3.5 % /
+19 % / 49 % of the context at this length), `prefix_only` 0.93–1.07 at the front and
+0.51–0.66 in the middle, `split_same` 0.77–1.38: CPU times of a loaded machine, shown
+only to confirm that the timing path works.
+
+### GPU cost of I (Qwen2.5-3B, fp16, 2 × T4; estimates)
+
+| part | default | per unit on a T4 | GPU-h |
+|---|---|---|---|
+| I1 | 100 per family (300 items), about 1.4k tokens, 8 arms | 6.1 s/item: three context-sized prefills (call 1, full, passages only) at 0.75 s, a blend pass, two span repairs, 8 short answers at 0.45 s | 0.51 |
+| I2 | 50 per dataset × 6 conditions (600 units), 6000-token contexts, 5 arms | 16 s/unit: call 1, full and split_same at 3.5 s, prefix_only 3.5 s (front) or 1.75 s (mid), 5 answers at 0.55 s | 2.67 |
+| I2 timings | 3 questions per dataset × 6 conditions, 3 repeats of 4 context builds | + 29 s/unit on 36 units | 0.29 |
+| **I** | | | **≈ 3.5 GPU-h; ×1.3 pessimistic ≈ 4.5** |
+
+About 1.75 h wall on 2 × T4 (`KV_EXPS=I`; sizes `KV_N_I1`, `KV_I1_MAX_PAR`, `KV_N_I2`,
+`KV_N_I2_TIME`, `KV_I2_REPEATS`). What was cut to stay at 3.5: repeated timings on 3
+questions per dataset instead of all 50 (every unit still logs one timed build); no
+repair arm in I2; no separate "recompute the memo" arm in I1's alias family. The
+cheapest lever if it runs long is `KV_N_I2=40` (−0.53 GPU-h).
+
 ## Running
 
 ```bash
@@ -1141,6 +1271,7 @@ KVREUSE_SKIP_SMOKE=1 uv run pytest -s tests/ # validation only: V0-V5, T1-T5, C1
 uv run pytest -s tests/test_e_composition.py # E's second amendment only: odds-normalised sum, gate, pair store (~2 min)
 uv run pytest -s tests/test_boundary.py tests/test_probes.py  # F and G: F1-F8, P1-P9 (~4 min)
 uv run pytest -s tests/test_primed.py                         # H: H1-H5 (~2 min)
+uv run pytest -s tests/test_mechanism.py tests/test_reporting_fixes.py  # I: M1-M5; reporting fixes R1-R5
 
 # local run (CPU, small model, short contexts)
 uv run python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
@@ -1180,6 +1311,9 @@ kaggle kernels push -p kaggle/kv-beyond-prefix
   family, 1 question per dataset for F2 (6 conditions) and F3, 3 + 3 G prompts. The
   final summary prints the F/G tables and the non-finite count (F3's per-depth arms
   included). About 1.85 GPU-h, see "Sizes and GPU cost of F + G".
+* **I: `KV_EXPS=I`.** Sizes `KV_N_I1` (per family), `KV_I1_MAX_PAR`, `KV_N_I2` (per LongBench
+  dataset), `KV_N_I2_TIME`, `KV_I2_REPEATS`. Sharded (I1, then I2); `KV_SMOKE=1` runs 4 I1 items
+  per family and 1 question per dataset in the six I2 conditions, timed. About 3.5 GPU-h.
 * **H: `KV_EXPS=H`** (or `F,G,H`). Sizes `KV_N_H`, `KV_N_H_FULL` (per LongBench dataset),
   `KV_N_H_B2`. Sharded like D (items, then (k, seed) configs); `KV_SMOKE=1` runs 2 items
   per dataset (1 with all arms) and 5 TREC questions per config. About 1.8 GPU-h.
@@ -1249,7 +1383,11 @@ src/kvreuse/analyze_fg.py  pre-registration (docstring, with its dated amendment
 src/kvreuse/primed.py   H: chunk caches primed by a filler (prepare_primed, fillers, partner draw)
 src/kvreuse/run_h.py    runner for H (reuses run_new's QA and few-shot part runners)
 src/kvreuse/analyze_h.py   pre-registration (docstring) and analysis of H
-tests/                  V0-V5 + T1-T5 validation, C/D/E exactness tests (test_new_methods, test_e_composition), F/G/H exactness tests (test_boundary, test_probes, test_primed), scorer tests, four end-to-end smokes
+src/kvreuse/mechanism.py   I: stale_target and its control, prefix_only, split_same, repeated timing
+src/kvreuse/data_i.py   I1 fresh mechanism items (alias, unit, removed), I2 prose blocks on LongBench items 150-199
+src/kvreuse/run_i.py    runner for I
+src/kvreuse/analyze_i.py   pre-registration (docstring) and analysis of I
+tests/                  V0-V5 + T1-T5 validation, C/D/E exactness tests (test_new_methods, test_e_composition), F/G/H/I exactness tests (test_boundary, test_probes, test_primed, test_mechanism), reporting-fix tests, scorer tests, five end-to-end smokes
 kaggle/                 build.py, run_template.py, kv-beyond-prefix/{run.py,kernel-metadata.json}
 RESULTS.md              results on the 3B model: A, B1, B2 (2026-12-01), C, D, E (2026-12-02), F, G, H (2026-12-03)
 ```
