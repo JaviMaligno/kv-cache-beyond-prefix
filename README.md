@@ -760,6 +760,337 @@ E graph 23.9, E on A 19.7 (medians): the ratios to the first smoke (C3 1.9×, D 
 E graph 1.35×, E on A 1.3×) agree with the amended table within that noise, and C3
 was set from the measured ratio. The ×1.3 bound covers the rest.
 
+## Experiments F and G (branch `new-methods`): where stale reuse breaks, and two probes
+
+**Status: code, exactness tests and a 0.5B CPU smoke only. Nothing here has run on the
+3B model.** The pre-registration is the docstring of `src/kvreuse/analyze_fg.py`
+(committed before any F/G arm ran on any model, and amended once the same day for F1's
+families; both dated there). A, B1, B2, C, D and E are untouched: F and G live in new
+modules (`boundary.py`, `data_f.py`, `probes.py`, `run_fg.py`, `analyze_fg.py`); the
+shared files only gained the dispatch (`run.py`: new flags, `--exp F,G`; `analyze.py`:
+two `if` blocks).
+
+Why F exists. On the 3B model Experiment C found no cost at all for stale reuse: C1
+(unrelated header edit) F1 0.450 vs 0.451 full, difference −0.001 [−0.009, +0.006],
+same text 98.8 %, 0.5 % of tokens recomputed; C2 (the question asks the changed
+header value) 199/199 answer the new value; C3 (the header changes the format) 94/94
+follow the new one. F looks for the boundary along three axes.
+
+### F1, edits the later text depends on
+
+The prompt is `[pre][block][post passages][question]`; the block changes between the
+calls, and the correct answer needs the block **and** a passage after it. Real text:
+the paragraphs of one HotpotQA-distractor question; synthetic text: the note, the fact
+sentences and the dependent passages. Three families, 100 items each:
+
+| family | edited block | what depends on it | question | old / new answer |
+|---|---|---|---|---|
+| `alias` | note before the passages: `the code name "Project Falcon" refers to X` → `… refers to Y` | two real paragraphs each end with `The archive shelf number of <entity> is <5 digits>.`; a memo after all passages uses the code name | `What is the archive shelf number of Project Falcon?` | X's number / Y's number, both in the passages |
+| `unit` | note: `The amount that counts is the one in euros.` → `… dollars.` (both directions, alternating) | one passage: `The invoice from <company> was for A euros, which is B dollars.` | `How much was the invoice from <company>, in the currency that counts?` | A / B |
+| `coref` | an **early passage**, not a header: `This quarter's team lead is <name>.` | a later passage: `On <weekday> the team lead named in the staff note above flew to <city>.` (0, 1 or 3 real paragraphs in between, cycling) | `Which person flew to <city> on <weekday>?` | old name / new name; **the old name is nowhere in call 2's text** |
+
+Arms, all answering call 2: `full`, `old` (call 1's own cache), `stale`,
+`stale_blend5`, `stale_blend15`, and the new **`stale_sel5`**. Labels are C2's
+(`new` / `old` / `both` / `neither`, whole value, whole words). An item is a *valid
+pair* iff `full` says new and `old` says old; a family with fewer than half valid pairs
+is declared unusable on that model. Primary: the leak rate (old or both) of `stale`
+among valid pairs, Wilson CI, with bands fixed in advance (upper bound < 5 %: no
+practical leak; lower bound > 5 %: leaks). Repair arms: same rate, exact McNemar
+against `stale`, and where their 5 % goes (share of selected tokens inside the
+dependent passages against those passages' share of the reused tokens).
+
+**`stale_sel5`, and how little it differs from `stale_blend5`.** `stale_sel` scores
+every reused token by the deviation of its freshly computed layer-1 K **and** V from
+call 1's (each normalised by its mean squared norm) and fully recomputes the top 5 %;
+everything else keeps call 1's K/V at every layer. It reuses the CacheBlend-lite
+machinery for the probe (a `Blend` pass with ratio 0 on a scratch copy; `core.py` is
+not touched). `stale_blend5` already ranks by the layer-1 V deviation from call 1 with
+the same budget; the two differences are the score (K + V vs V) and what the
+non-selected tokens keep (call 1's K/V everywhere vs fresh layer-0/1 K/V). On the 0.5B
+smoke they select the same tokens (overlap 0.97–1.00 per item). They should be read as
+one repair, not two.
+
+### F2, edit size × position (unrelated edits)
+
+C1's items (LongBench hotpotqa + 2wikimqa, A's truncation and primary subset), six
+conditions: an edited block of about 30 / 200 / 800 tokens, before all passages
+(`front`) or at the passage boundary nearest the middle (`mid`). `front30` **is** the
+C1 item (same two headers). In the other five the C1 header stays fixed and the edited
+block is an extra passage slot: a request line (30) or a paragraph cut from other
+questions' passages (200, 800), replaced by another one, neither containing the gold
+answer. With a mid edit the passages before the block are exact; only the ones after
+it are stale. Arms `full`, `stale`, `old`. Per condition, as C1: F1 − full with the
+±0.03 rule, same text, KL, `tf_lp`, per-layer K/V distance of the reused passages.
+
+### F3, chained staleness
+
+C1's items with headers H0…H6 (H0, H1 are C1's pair). Call 0 is true; call d reuses
+the cache **produced by call d−1** and recomputes only its header. Measured at depths
+1, 3, 6 against the true computation for that header.
+
+Two things are known before any run and are in the tests. A pure stale chain only
+ever rotates the passages' keys, so six chained edits are **identical** to one stale
+step from call 0 to H6 (test F4, max |ΔKV| 1e-6-level in fp32): the `stale` chain
+cannot drift except by rounding of six composed rotations in fp16, which is logged.
+The chain in which drift can accumulate is the repaired one: `stale_blend5`, whose 5 %
+recomputed at each step stay in the cache the next step reuses (test F5). Both chains
+run; the drift statistic (depth 6 − depth 1 of KL and V distance, paired) is read on
+the second.
+
+### G, two measurement probes (no cache method is built)
+
+Proposed by a co-researcher (`codex-ideas/IDEAS.md`, ideas 1 and 3). 24 test prompts
+= the first 24 graph items of E (HotpotQA distractor, about 1.3k tokens) with C's
+instruction and a C1 header; the next 24 calibrate G2. Two equal-token-count edits
+per prompt: `header` (id and date redrawn until the token count matches) and `entity`
+(inside the earlier supporting paragraph its title is replaced by a same-length title
+from another question; prompts with no such title are skipped and counted).
+
+**G1, top-k attention maintenance.** `probes.sparse_forward` runs the model with every
+attention row and head restricted to its k best visible keys (k = 8, 32; ties to the
+lowest index), question and decoding included. (a) Task F1 of that sparse model next
+to dense and `rerot`. (b) The maintenance rule, **simulated from the two fresh sparse
+traces** as IDEAS.md prescribes for the first step: a row is certified at a layer iff
+its input is clean, none of its winners is a dirty row, and no dirty visible key
+scores ≥ its k-th score (a tie counts as an entrant); uncertified rows are dirty from
+the next layer on. Reported per layer: certified (token, head) pairs and certified
+rows of the unchanged suffix; work saved = mean over layers of the latter. Soundness
+is checked on every item (certified rows must have the same hidden state in both
+runs). Gate, its author's: sparse F1 at least halfway from `rerot` to dense, and
+≥ 30 % of suffix work saved.
+
+**G2, MLP response reconstruction.** y = W_down g(x), g = SiLU(W_gate x)·(W_up x).
+Calibration on the disjoint prompts: differences of g between the true old and true
+new computation; per layer a rank-64/128 basis U, sampled neurons S (pivoted QR),
+B = W_down U (U[S])⁻¹. Reference = call 1. Open loop on true inputs: frozen
+‖y − y0‖², sampled ‖y − y0 − B(g[S] − g0[S])‖², and the oracle least-squares fit in
+span(W_down U), per layer. Closed loop: tokens after the edit run with live attention
+and the MLP replaced (frozen / rank 64 / rank 128), next to `full` and `stale`. FLOP
+share saved is arithmetic (MLP share of a layer × (1 − r/I) × replaced share).
+
+**What G does not do, said plainly.**
+* G1: no incremental replay (only the simulation from two fresh traces, plus the
+  soundness check), no timing, no accounting of the challenger tests. The `entity`
+  edit changes the bridge entity but does not make a former distractor relevant.
+* G1 is not bit-stable: hard top-k is discontinuous, and a k-th/(k+1)-th score pair one
+  float32 ulp apart flips a winner when the same prompt is prefilled in one call or in
+  two (test P3: one such tie among 2968 (head, row) pairs at layer 0 moves the logits by
+  0.14). "Same result as fresh prefill to numerical tolerance" therefore needs a
+  tie margin in the rule; the simulation avoids the issue by comparing two runs of
+  identical shape.
+* G2: the reference is the previous call, not "the passage after its instruction
+  alone"; no low-rank control without a document reference; no `blend15` comparison;
+  no TTFT. So G2 can fail here (oracle stop rule, or closed-loop KL not below `stale`
+  and frozen) but cannot pass.
+
+### Validation (`tests/test_boundary.py`, `tests/test_probes.py`, 0.5B, CPU, fp32)
+
+| test | what it checks | result |
+|---|---|---|
+| F1 | `stale_sel` at 100 % budget = full; same header = full | max \|Δlogit\| 2.2e-05, max \|ΔKV\| 3.1e-05 |
+| F2 | `stale_sel` picks the top layer-1 K+V deviation (recomputed from HF's own forward), touches nothing else; cost = `stale_blend`'s | 19 of 125 tokens, the same 19 as `stale_blend15`; non-selected tokens bit-identical to call 1 at all layers |
+| F3 | mid-prompt edit: before the edit and the block exact, after it = HF(call 1) rotated | 4.6e-05 and 3.1e-05; against HF(call 2) the stale part differs by 1.0 |
+| F4 | 3 chained stale calls = one stale step from call 0 | max \|ΔKV\| 7.6e-06 (rotation rounding) |
+| F5 | the chained blend keeps its repairs (≠ one blend step from call 0) | max \|ΔKV\| 0.22 |
+| F6–F8 | item builders: values absent from real text, directions, front30 = C1, donors without the answer, chains | pass |
+| P1 | explicit-attention forward with no top-k (or k ≥ T) = the model | max \|Δlogit\| 1.7e-05 |
+| P2, P4 | winner mask and ties; invalidation rule on toy tensors (dirty winner, forced new winner, tie, harmless key) | pass |
+| P3 | tiling the rows changes nothing; one call vs two differs only through float ties | 1 tie of 2968, \|Δlogit\| 0.14 |
+| P5 | certified rows have identical hidden states in both fresh sparse runs; dense attention saves nothing | max \|Δh\| 0.0 |
+| P6, P7 | g read from the model; reconstruction exact inside span(U), not outside | rel. error 8e-06 (rank 16 of 16), 0.96 (rank 8) |
+| P8 | closed loop on an unchanged prompt = full; oracle ≤ frozen and ≤ sampled | max \|Δlogit\| 2.6e-05 |
+| P9 | FLOP arithmetic | MLP share 0.81 at 1500 tokens, thin/dense 128/11008 |
+
+### What the 0.5B CPU smoke shows (sanity only, not a result)
+
+The bundled Kaggle script on this machine's CPU (`KV_SMOKE=1 KV_DEVICE=cpu
+KV_MODEL=Qwen/Qwen2.5-0.5B-Instruct KV_MAX_CTX=1500 KV_EXPS=F,G KV_N_F1=12
+KV_F1_MAX_PAR=6`), fp32, one worker, every unit finished, 0 non-finite answers. The
+model is six times smaller than the one of the run and there are 2 to 12 items per
+cell: this says that the pipeline runs and whether the designs are usable at all,
+nothing about the 3B model. The machine was heavily loaded by other jobs (load average
+20 to 50, 215 min wall), so the times are not cost ratios.
+
+**F1** (12 items per family, 6 real paragraphs, about 850 context tokens):
+
+| family | `full` answers new | `old` answers old | valid pairs | `stale` answers OLD among them | `stale_blend5` | `stale_blend15` | `stale_sel5` |
+|---|---|---|---|---|---|---|---|
+| alias | 7/12 | 8/12 | 5 | 5/5 | 5/5 | 5/5 | 5/5 |
+| unit | 9/12 | 9/12 | 6 | 5/6 | 5/6 | 5/6 | 5/6 |
+| coref | 7/12 | 5/12 | 4 | 0/4 | 0/4 | 0/4 | 0/4 |
+
+* **Does `full` follow the edited block on this model?** In 58–75 % of the items, and
+  `old` follows its own block in 42–75 %. By the registered 50 % rule only `unit` is
+  usable on the 0.5B model (alias 5/12, coref 4/12 valid pairs). When it fails, the
+  small model answers the other entity's number or rambles (alias), names a person
+  from a real paragraph (coref) or returns the first amount (unit). The wordings were
+  tuned on this model until at least one family passed (see the amendment in
+  `analyze_fg.py`); alias and coref were not tuned further. Whether the 3B model's true
+  computations follow the block is unknown, hence the five-minute check below.
+* **Do leaks appear at all?** Yes, in the two families whose block is a note before the
+  passages: in 10 of 11 valid pairs `stale` gives the OLD answer. In `coref`, where the
+  edited block is an early passage and the old name is nowhere in call 2's text, 0 of
+  4: `stale` gives the new name every time.
+* **Repair does nothing here.** No repair arm changes a single label (not even 15 %).
+  `stale_sel5` and `stale_blend5` select the same tokens (overlap 1.00), and the layer-1
+  deviation does not point at the dependent passages: alias 21 % of the selected tokens
+  fall in passages that hold 39 % of the reused ones; unit 0 % against 3 %; coref 16 %
+  against 3 %.
+
+**F2** (1 question per dataset, 1500-token contexts, n = 2 per condition): the answer
+text is the same as full's in all 12 units. KL(full ‖ stale) grows with the block: 0.0001
+(front30), 0.040 (front200), 0.017 (front800), and is smaller for mid edits (0.0000,
+0.002, 0.013); the `old` yardstick is far larger for the big blocks (0.48 and 1.49 for
+front200 and front800). Layer-mean V distance 0.0000 → 0.005–0.006.
+**F3** (2 items): KL at depths 1 / 3 / 6 is 0.0001 / 0.0003 / 0.0000 for both chains,
+same text everywhere; key rounding of the composed rotations 1.6e-06.
+
+**G1** (3 prompts, about 1.4k tokens). Header edit: 2.6 % [1.7, 3.8] of the suffix
+token-layer work survives at k = 8 and 1.2 % at k = 32 (gate: 30 %). Entity edit
+(suffix = 39 % of the context): 2.8 % and 1.1 %. About 93 % of the (token, head) pairs
+are certified at layer 0 (k = 8), 40–50 % of the rows, and nothing from layer 2 up: one
+dirty winner in any of 14 heads is enough to lose a row, and once a third of the rows
+are dirty the rest follow. Sparse F1 0.64 (k = 8) and 0.75 (k = 32) against dense 0.83
+and rerot 0.00 on three prompts. Soundness: max |Δh| over certified rows 0.0 on every
+item. Gate: F1 passes, work fails by an order of magnitude, at both k.
+**G2** (3 calibration prompts = 240 token samples, far fewer than the 1920 of the real
+run and fewer than twice the rank): in the upper layers the rank-128 oracle leaves 51 %
+(header) and 54 % (entity) of the frozen error, so the stop rule triggers, narrowly; the
+sampled reconstruction is 4 to 6 **times worse** than frozen (rank 64: 4.1, rank 128:
+6.1), and in closed loop it destroys the answer (KL 7.6–9.2, F1 0.00) where frozen
+(KL 0.0004) and stale (0.0000) leave it intact. The absolute stakes are tiny after a
+header edit: frozen error / ‖y‖² = 7e-05. With 240 samples for rank 128 this is at
+least partly calibration noise amplified by the sampled solve (cond(U[S]) 20–26); the
+real run has eight times more samples.
+
+### Sizes and GPU cost of F + G (Qwen2.5-3B, fp16, 2 × T4)
+
+| part | default | per unit on a T4 (estimate) | GPU-h |
+|---|---|---|---|
+| F1 | 100 per family (300 items), 10 real paragraphs (about 1.4k tokens), 6 arms | 4.7 s/item: 2 prefills at 0.75 s, three repair passes (0.5 s), 6 short answers at 0.45 s | 0.39 |
+| F2 | 25 per dataset × 6 conditions (300 units), 6000-token contexts, 3 arms | 8.8 s/unit: 2 prefills at 3.3–3.7 s, 3 answers at 0.55 s | 0.73 |
+| F3 | 25 per dataset (50 items), depths 1/3/6, 2 chains | 21 s/item: 4 prefills, 6 blend passes (0.34 s), 9 answers | 0.29 |
+| G1 | 24 prompts × 2 edits, k = 8 and 32 | 14 s/unit: per k two explicit-attention prefills (about 2 s each), the rule (1 s), sparse decoding; dense + rerot answers | 0.19 |
+| G2 | 24 calibration + 24 test prompts × 2 edits, ranks 64/128 | calibration 8 min (96 forwards + 36 fits on the CPU, GPU idle); 8.7 s/unit | 0.25 |
+| **F + G** | | | **≈ 1.85 GPU-h; ×1.3 pessimistic ≈ 2.4** |
+
+Wall time: F is sharded over both GPUs (about 42 min), then G1 on both (about 5 min)
+and G2 on worker 0 only (about 15 min, the other GPU idle): about 65–70 min including
+start-up, i.e. about 2.3 GPU-h of Kaggle quota (two GPUs × wall), pessimistic 3.0.
+These are estimates from the per-unit costs measured in the earlier runs (full
+prefill 3.3 s at 5900 tokens and 1.1 s at 2000; answers 0.5–0.6 s per arm; short
+encodes 0.07 s). The explicit-attention forward of G1 has never run on a GPU: its
+2 s per prefill is the least certain number in the table.
+
+What was cut to stay under 3 GPU-h: F2 and F3 use 25 questions per dataset where C1
+used 100 (about 40 primary items per condition; the CI half-width on F1 is 0.02–0.06,
+so only a degradation larger than that is detectable); F2 has no repair arm; F3 has no
+`old` yardstick; F1 has no 15 % `stale_sel`; G has 24 prompts as in IDEAS.md and the
+pieces listed above are missing.
+
+**Before the full F1, check validity on the GPU** (five minutes, and the shards are
+reused by the full run if its output is attached):
+
+```bash
+KV_EXPS=F KV_N_F1=20 KV_N_F2=0 KV_N_F3=0    # 60 items; the F1 progress lines print full / old labels and valid pairs so far
+```
+
+If a family has fewer than half valid pairs there, it is unusable on the 3B model as
+worded and should be reworded before spending the rest. The optional threshold family
+(`KV_F1_FAMILIES=alias,unit,coref,rule`) can be tried the same way: the 0.5B model
+ignored it (0/20 valid pairs), the 3B model may not.
+
+## Experiment H (branch `new-methods`): primed chunk caches
+
+**Status: code, exactness tests and a 0.5B CPU smoke only.** Pre-registration:
+docstring of `src/kvreuse/analyze_h.py` (committed before any primed arm ran). New
+modules `primed.py`, `run_h.py`, `analyze_h.py`; A–G only gained the dispatch.
+
+Why. On the 3B model E's sum of pairwise deltas failed, but `add_top1`, the passage
+encoded right after **one** other passage, halved the K/V residual against the passage
+cached alone and gave F1 0.453 against 0.401 for `rerot` on the 10-paragraph HotpotQA
+items (not significant, n = 113) and k = 16 few-shot accuracy 0.850 = full; a
+position-only shift did not help. Hypothesis: a chunk cached after a **generic filler**
+is better than a chunk cached alone, at zero online cost and with one cache entry per
+chunk (content-addressed, order-free).
+
+`primed_<filler>`: the K/V of chunk i come from one offline encode of
+`[prefix][filler][chunk i]` (the filler is encoded once and shared), keys re-rotated to
+the true position, the filler's K/V discarded. `shared` is the same arm with an empty
+filler (test H1).
+
+| arm | filler | tokens (Qwen tokenizer) |
+|---|---|---|
+| `primed_a` | neutral, content-free notice ("The text below is reference material…") | 88 |
+| `primed_a30`, `primed_a300` | the same kind of text, shorter and longer | 36, 326 |
+| `primed_b` | same domain and format: a Wikipedia-style paragraph about a fictional bridge, as `Passage 0:` (A's items); one fixed demo, `Question: How many pages does the printed manual have ? / Type: number` (B2) | 113; 15 |
+| `primed_c` | another chunk of the same prompt, drawn once per chunk: KV(i \| prefix, j). Not order-free: the upper reference | — |
+| `primed_a_blend15` | `primed_a` + the 15 % token recompute of `shared_blend15` | |
+
+Next to them `full`, `rerot`, `shared`, `blend15`, `shared_blend15`. On A's items, two
+tiers to fit the budget: every item runs the core arms (`full`, `rerot`, `shared`,
+`primed_a`); the first 30 per dataset run all eleven. On B2 (k = 16, 32; three
+orderings; 60 questions) all eleven. **Primary:** F1(`primed_a`) − F1(`rerot`) on A's
+items, pooled, primary subset; and accuracy(`primed_b`) − accuracy(`shared`) on B2,
+pooled over orderings and k. The contrast that isolates the filler is the first
+secondary one, `primed_a` − `shared`: if `primed_a` beats `rerot` but not `shared`, what
+helped is the instruction prefix. On B2 the demo filler carries a label and may bias
+towards `number`; that is said, not analysed.
+
+| test (`tests/test_primed.py`) | result |
+|---|---|
+| H1 empty filler = `shared` | max \|ΔKV\| 0.0 |
+| H2 every chunk's stored K/V, rotated back = HF's own forward of `[prefix][filler][chunk]`; no filler slot in the cache | 4.6e-05 |
+| H3 two chunks: the second primed by the first = the true in-context K/V | 3.1e-05 |
+| H4 primed + blend at 100 % = full; at 15 % the cost of `shared_blend15` | max \|Δlogit\| 2.3e-05; flops 0.187 = 0.187 |
+| H5 fillers, arm names, partner draw | pass |
+
+### What the 0.5B CPU smoke of H shows (sanity only, not a result)
+
+The bundled script on CPU (`KV_SMOKE=1 KV_DEVICE=cpu KV_MODEL=Qwen/Qwen2.5-0.5B-Instruct
+KV_MAX_CTX=1500 KV_EXPS=H`): 4 LongBench items (2 with all arms), 5 TREC questions per
+config, one ordering; 16 min, 0 non-finite answers. With these counts F1 and accuracy
+say nothing (F1 is identical across the zero-cost arms on every item); the distances
+are the only thing worth a look, and they are from a model six times smaller.
+
+| arm (A's items) | n | layer-mean V distance to full | KL(full ‖ arm) |
+|---|---|---|---|
+| `rerot` | 4 | 0.0602 | 2.15 |
+| `shared` | 4 | 0.0475 | 1.42 |
+| `primed_a` (neutral, 88 tokens) | 4 | 0.0488 | 1.36 |
+| `primed_a30` / `primed_a300` | 2 | 0.0522 / 0.0518 | 0.99 / 0.65 |
+| `primed_b` (Wikipedia-style) | 2 | 0.0370 | 0.72 |
+| `primed_c` (another chunk) | 2 | 0.0258 | 0.48 |
+| `shared_blend15` / `primed_a_blend15` | 2 | 0.0327 / 0.0346 | 1.07 / 1.10 |
+
+On these four items the neutral filler leaves the K/V where `shared` has them (V
+distance +0.0013 [+0.0006, +0.0016] against `shared`, so slightly farther from the
+truth), while a same-format paragraph and, more so, a real neighbour bring them
+closer. On B2 (5 questions): `primed_a` answers exactly as `shared` at both k; the demo
+filler and the chunk filler have smaller V distances (0.09 and 0.08 against 0.15 at
+k = 16) and LOWER accuracy (3/5 against 5/5 at k = 16, 2/5 against 4/5 at k = 32), on
+five questions. If that shape held on the 3B model it would mean the benefit seen with
+`add_top1` came from the predecessor being real text of the same kind, not from having
+a predecessor; that is exactly what the primary and first secondary contrast separate.
+
+### GPU cost of H, and of F + G + H
+
+| part | default | per unit on a T4 (estimate) | GPU-h |
+|---|---|---|---|
+| H on A's items, core arms | 150 per dataset (300 items) × 4 arms | 15.4 s/item: full, rerot, shared and primed encodes at about 3.3 s each (the filler is encoded once), 4 answers at 0.55 s | 1.28 |
+| H on A's items, the other 7 arms | first 30 per dataset (60 items) | + 18.9 s/item: four more context-sized encodes, three blend passes at 0.6 s, 7 answers | 0.32 |
+| H on B2 | 2 k × 3 orderings × 11 arms × 60 questions | 0.21 s/question | 0.23 |
+| **H** | | | **≈ 1.83 GPU-h** |
+| **F + G + H** | | | **≈ 3.7 GPU-h; ×1.3 pessimistic ≈ 4.8** |
+
+The author asked for n ≥ 150 per dataset on the primary subset. 150 items per dataset
+give about 128 primary each (255 pooled, a CI half-width of about 0.04 F1 on a paired
+difference). Reaching 150 primary needs `KV_N_H=180`, + 0.26 GPU-h, which puts
+F + G + H just above 4. What was cut instead: the seven non-core arms run on 30 items
+per dataset only (about 50 primary pooled, half-width about 0.09: enough to choose what
+to scale up, not to conclude), and B2 uses 60 questions per config as E did. Sizes:
+`KV_N_H`, `KV_N_H_FULL`, `KV_N_H_B2`; run with `KV_EXPS=F,G,H` (or `H` alone).
+
 ## Running
 
 ```bash
@@ -767,6 +1098,8 @@ uv sync
 uv run pytest -s tests/                      # validation + both end-to-end smokes (50 tests)
 KVREUSE_SKIP_SMOKE=1 uv run pytest -s tests/ # validation only: V0-V5, T1-T5, C1-C3, D1-D6, E1-E6, O1-O7, G1-G2, S1, scorers
 uv run pytest -s tests/test_e_composition.py # E's second amendment only: odds-normalised sum, gate, pair store (~2 min)
+uv run pytest -s tests/test_boundary.py tests/test_probes.py  # F and G: F1-F8, P1-P9 (~4 min)
+uv run pytest -s tests/test_primed.py                         # H: H1-H5 (~2 min)
 
 # local run (CPU, small model, short contexts)
 uv run python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
@@ -777,6 +1110,11 @@ uv run python -m kvreuse.run --exp C,D,E --model Qwen/Qwen2.5-0.5B-Instruct --de
     --n-c1 2 --n-c2 6 --n-c3 5 --c2-max-ctx 800 --n-d 2 --n-d-b2 5 --n-e-graph 3 --n-e 1 --n-e-b2 5 \
     --n-e-gate 8 --n-e-gate-packed 4 --n-e-dyn 6 --b2-seeds 0 --max-ctx 1500 --out results/smoke-new
 uv run python -m kvreuse.analyze results/smoke-new
+
+# F (boundary of stale reuse) and G (probes); 0 or '' skips a part
+uv run python -m kvreuse.run --exp F,G --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
+    --n-f1 4 --f1-max-par 6 --n-f2 1 --n-f3 1 --n-g 3 --n-g-cal 3 --max-ctx 1500 --out results/smoke-fg
+uv run python -m kvreuse.analyze results/smoke-fg
 ```
 
 This Mac is Intel (x86_64), so torch is capped at 2.2.2 and therefore
@@ -792,7 +1130,19 @@ kaggle kernels push -p kaggle/kv-beyond-prefix
 
 * Model: `Qwen/Qwen2.5-3B-Instruct`, fp16, SDPA (T4: no bf16, no FlashAttention-2).
   Override with env `KV_MODEL`.
-* **Which experiments run: env `KV_EXPS`** (comma separated, from `A,B1,B2,C,D,E`).
+* **F and G: `KV_EXPS=F,G`** (the default stays `C,D,E`). Sizes: `KV_N_F1` (per
+  family), `KV_F1_FAMILIES`, `KV_F1_MAX_PAR`, `KV_N_F2`, `KV_N_F3` (per LongBench
+  dataset), `KV_N_G`, `KV_N_G_CAL`, `KV_G_KS`, `KV_G_RANKS`, `KV_G_CAL_TOK`. F is sharded
+  over both GPUs (F1, F2, F3 in that order, one progress line per block with the labels
+  or KL of the last unit); G1 is sharded; G2 calibrates and runs on worker 0 only.
+  Shards `results/{F,G}_shard{g}of2.jsonl`, resumable; `KV_SMOKE=1` runs 4 F1 items per
+  family, 1 question per dataset for F2 (6 conditions) and F3, 3 + 3 G prompts. The
+  final summary prints the F/G tables and the non-finite count (F3's per-depth arms
+  included). About 1.85 GPU-h, see "Sizes and GPU cost of F + G".
+* **H: `KV_EXPS=H`** (or `F,G,H`). Sizes `KV_N_H`, `KV_N_H_FULL` (per LongBench dataset),
+  `KV_N_H_B2`. Sharded like D (items, then (k, seed) configs); `KV_SMOKE=1` runs 2 items
+  per dataset (1 with all arms) and 5 TREC questions per config. About 1.8 GPU-h.
+* **Which experiments run: env `KV_EXPS`** (comma separated, from `A,B1,B2,C,D,E,F,G,H`).
   The bundled script now defaults to `C,D,E`; set `KV_EXPS=A,B1,B2` to reproduce the
   2026-12-01 run. Sizes of C/D/E: `KV_N_C1`, `KV_N_C2`, `KV_N_C3`, `KV_C2_MAX_CTX`,
   `KV_N_D`, `KV_N_D_B2`, `KV_N_E_GRAPH`, `KV_N_E`, `KV_N_E_B2`, `KV_N_E_GATE`,
@@ -850,7 +1200,15 @@ src/kvreuse/gate.py     E's gate test: D after A and B at reserved / packed posi
 src/kvreuse/data_new.py C headers (C1/C2/C3), E's HotpotQA-distractor graph items, gate triples, dynamic few-shot pool
 src/kvreuse/run_new.py  runners for C, D, E (dispatched from run.py)
 src/kvreuse/analyze.py  pre-registered paired analysis (bootstrap, Wilcoxon, McNemar, Holm), A-E; C-E amended 2026-12-02, E twice
-tests/                  V0-V5 + T1-T5 validation, C/D/E exactness tests (test_new_methods, test_e_composition), scorer tests, two end-to-end smokes
+src/kvreuse/boundary.py F: stale_sel, edits anywhere in the prompt (run_edit_item), chained stale calls
+src/kvreuse/data_f.py   F1 dependent-edit families, F2 size x position sweep, F3 chains, G's equal-length edits
+src/kvreuse/probes.py   G: explicit top-k attention forward, maintenance simulation, MLP reconstruction (basis, open and closed loop)
+src/kvreuse/run_fg.py   runners for F, G (dispatched from run.py)
+src/kvreuse/analyze_fg.py  pre-registration (docstring, with its dated amendment) and analysis of F, G
+src/kvreuse/primed.py   H: chunk caches primed by a filler (prepare_primed, fillers, partner draw)
+src/kvreuse/run_h.py    runner for H (reuses run_new's QA and few-shot part runners)
+src/kvreuse/analyze_h.py   pre-registration (docstring) and analysis of H
+tests/                  V0-V5 + T1-T5 validation, C/D/E exactness tests (test_new_methods, test_e_composition), F/G/H exactness tests (test_boundary, test_probes, test_primed), scorer tests, four end-to-end smokes
 kaggle/                 build.py, run_template.py, kv-beyond-prefix/{run.py,kernel-metadata.json}
 RESULTS.md              results of the 2026-12-01 run (A, B1, B2); C, D, E are not in it
 ```

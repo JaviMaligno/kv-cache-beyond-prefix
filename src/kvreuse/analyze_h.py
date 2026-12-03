@@ -68,9 +68,13 @@ B2 (TREC few-shot, k = 16 and 32, three orderings, B2's first test questions): a
   full, rerot, shared, blend15, shared_blend15 and all primed arms. B2's own analysis
   (accuracy strict / lenient, well-formed rate, McNemar per config) plus, pooled over
   orderings AND over k with a cluster bootstrap over test questions, and per k:
-  PRIMARY: accuracy(primed_b) - accuracy(shared). SECONDARY (Holm): every other
+  PRIMARY: accuracy(primed_b) - accuracy(shared). SECONDARY: every other
   primed arm - shared, primed_a_blend15 - shared_blend15, primed_c - primed_b. K/V
   distance per arm.
+  [Correction of 2026-12-03, made when the code was written and before any 3B run: the
+  B2 secondary contrasts are cluster-bootstrap CIs with no p-value, so no Holm
+  correction is applied to them, as first written here; with six of them, one CI
+  excluding 0 is not evidence.]
 """
 
 from __future__ import annotations
