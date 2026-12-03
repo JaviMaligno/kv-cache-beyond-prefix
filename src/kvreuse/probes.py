@@ -1,5 +1,5 @@
-"""Experiment G: two MEASUREMENT probes proposed by a co-researcher (codex-ideas/IDEAS.md,
-ideas 1 and 3). Nothing here is a cache method; both ask whether one would be worth
+"""Experiment G: two MEASUREMENT probes proposed by an external design review of this
+project. Nothing here is a cache method; both ask whether one would be worth
 building.
 
 G1  top-k attention maintenance. ``sparse_forward`` runs the model with every attention
@@ -169,7 +169,7 @@ def certify_layer(q, K_new, kidx, valid, kth, dirty, scaling: float, n_rep: int,
 @torch.no_grad()
 def maintenance_sim(mw: ModelWrap, ids_old, ids_new, k: int, return_cache: bool = False) -> dict:
     """Simulate top-k maintenance for an equal-length edit from the two FRESH sparse
-    prefills (IDEAS.md idea 1, first step). ``ids_*``: the whole context, from slot 0.
+    prefills (the first step of the proposed test). ``ids_*``: the whole context, from slot 0.
 
     Layer 0: the changed tokens are dirty. At each layer ``certify_layer`` decides which
     rows are certified (every head ok); the others are dirty from the next layer on.
@@ -181,7 +181,7 @@ def maintenance_sim(mw: ModelWrap, ids_old, ids_new, k: int, return_cache: bool 
     ``verify_max_diff`` = max |h_new - h_old| over certified rows (must be ~0) next to
     ``dirty_max_diff`` over the others. ``work_saved`` = mean over layers of row_clean
     (1.0 when nothing changed)."""
-    assert len(ids_old) == len(ids_new), "equal token count only (IDEAS.md: fall back to fresh prefill otherwise)"
+    assert len(ids_old) == len(ids_new), "equal token count only (the proposal falls back to fresh prefill otherwise)"
     T, L = len(ids_new), mw.n_layers
     n_rep = mw.n_heads // mw.n_kv_heads
     changed = torch.tensor([a != b for a, b in zip(ids_old, ids_new)], device=mw.device)

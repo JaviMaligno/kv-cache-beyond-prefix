@@ -140,7 +140,7 @@ test or of the dynamic few-shot part on any model: their exactness tests were wr
 and committed first (tests/test_e_composition.py, not run: the code did not exist),
 then this text, then the code.
 
-Why the sum fails (a co-researcher's critique, codex-ideas/IDEAS.md): softmax
+Why the sum fails (the critique of an external design review): softmax
 normalisation. Each source changes the denominator for the others. One head, D reads
 0 alone, 1/2 with A, 1/2 with B, 2/3 with both; the sum of the two deltas predicts 1.
 

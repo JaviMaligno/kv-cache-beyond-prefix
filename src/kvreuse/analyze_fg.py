@@ -15,7 +15,7 @@ the 3B result of Experiment C was known, and F exists because of it:
 So far stale reuse costs nothing. F looks for where it breaks, and its three parts were
 chosen because C did NOT break: an expectation of "no effect" on F2/F3 and of "some
 leak" on F1 is the author's prior, not a result. Also known before any run:
-  * A co-researcher's note (codex-ideas/IDEAS.md, "Stale-context reuse") that published
+  * A note in an external design review of this project that published
     work already tests old-value persistence after field edits and that the missing
     piece is an operating curve mixing innocuous and answer-changing edits; and its
     advice to measure the old-answer rate only where fresh-old and fresh-new both give
@@ -123,19 +123,19 @@ G, measurement only, no cache method is built. 24 test prompts = the first 24 gr
   entity  inside the EARLIER supporting paragraph, its title is replaced everywhere by
           a same-token-count title of another question (the paragraph keeps its
           length; items where no such title is found are skipped and counted). This is
-          the practical version of IDEAS.md's "change an early bridge entity so a
+          the practical version of the design review's "change an early bridge entity so a
           former distractor can become relevant": the bridge entity changes, but
           nothing makes a distractor relevant. The gold answer is no longer defined
           there, so task F1 is only read on the header kind.
 
-G1, top-k attention maintenance (IDEAS.md idea 1). Sparse rule: at every layer, every
+G1, top-k attention maintenance (proposed in an external design review). Sparse rule: at every layer, every
   query row and head keeps its k highest pre-softmax scores among the causally visible
   keys (ties to the lowest index; all keys if fewer than k) and takes the softmax over
   those; question and generated tokens included. k = 8 and 32.
   (a) Task F1 on the header-kind prompt: dense (= full), rerot (isolated passages,
       re-rotated), fresh sparse prefill + sparse decoding at each k.
   (b) Maintenance, SIMULATED from the two fresh sparse traces (old and new prompt), as
-      IDEAS.md prescribes for the first step. At layer 0 the changed tokens are dirty.
+      the design review prescribes for the first step. At layer 0 the changed tokens are dirty.
       At each layer a row is certified iff its input is clean, none of its winners (any
       head) is a dirty row, and no dirty visible key scores >= its k-th score (a tie
       counts as an entrant: conservative). Uncertified rows are dirty from the next
@@ -152,7 +152,7 @@ G1, top-k attention maintenance (IDEAS.md idea 1). Sparse rule: at every layer, 
   incremental replay, not a result. NOT done here: the incremental replay itself, its
   timing, the challenger-test cost.
 
-G2, MLP response reconstruction (IDEAS.md idea 3). g(x) = SiLU(W_gate x) * (W_up x),
+G2, MLP response reconstruction (proposed in the same design review). g(x) = SiLU(W_gate x) * (W_up x),
   y = W_down g. Calibration (disjoint prompts, both edit kinds): differences of g
   between the true old and true new computation at sampled suffix tokens; per layer U =
   the top right singular vectors (rank 64 and 128), S = pivoted QR on U^T, B = W_down U
@@ -170,10 +170,10 @@ G2, MLP response reconstruction (IDEAS.md idea 3). g(x) = SiLU(W_gate x) * (W_up
   tf_lp against full. FLOP share saved = MLP share of a layer's multiply-adds at this
   context length x (1 - r / I) x fraction of rows replaced: arithmetic, not timing.
   Here G2 can only FAIL (stop rule; or closed-loop KL not below frozen's and stale's).
-  It cannot pass: IDEAS.md's advance rule also needs the low-rank control WITHOUT a
+  It cannot pass: the design review's advance rule also needs the low-rank control WITHOUT a
   document reference, a match with blend15 and a measured warm TTFT, none of which is
   built. The reference is the previous call, not "the passage after its instruction
-  alone" as in IDEAS.md: this is the stale-reuse setting, a smaller context change.
+  alone" as in the design review: this is the stale-reuse setting, a smaller context change.
 
 AMENDMENT of 2026-12-02, F1's families only, before any GPU run and AFTER the following
 had been seen on Qwen2.5-0.5B (CPU, fp32). Everything else above is unchanged.

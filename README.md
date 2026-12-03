@@ -20,6 +20,43 @@ manipulation goes through one manual, layer-by-layer forward
 projections, the model's `rotary_emb` and `apply_rotary_pos_emb`, MLP, norms). It is
 validated against the model's own forward (tests V0, V5).
 
+## What these results do and do not show
+
+Results are in `RESULTS.md`. An external review of the code and of the result shards
+(2026-12-03) asked for the following to be said wherever the results are read:
+
+* **One model, one decoding.** Every quality number is greedy decoding of
+  Qwen2.5-3B-Instruct in fp16 on a T4. Nothing here is a claim about another checkpoint
+  or model family.
+* **The primary subset is a filter.** QA tables use the items whose normalised gold
+  string survives the truncation of the context and whose answer is not yes/no. The
+  filter uses no arm's prediction, but it favours extractive questions and does not
+  establish that the multi-hop evidence was kept (134 of C1's 169 primary contexts had
+  truncated passages).
+* **C1 is low sensitivity to that edit, not cache equality.** Stale reuse met the
+  ±0.03 F1 margin after a request-id and date edit, and so did the control that keeps
+  the ENTIRE old prompt (−0.007 [−0.023, +0.004], same text on 164 of 169): on these
+  items the answer hardly depends on those fields at all.
+* **F1 is conditional and constructed.** The 95 % old-answer rate is among *valid
+  pairs* (the two true computations give their own, different answers) of two
+  constructed families in which **both candidate numbers stay visible** in the passages:
+  it shows that the old *selection* persists, not that a removed value is disclosed, and
+  it is not a prevalence over natural edits. In the family where the old value does
+  disappear (coref) stale gave it on 0 of 43 valid pairs, but only 43 % of that family
+  was valid. The wordings were tuned for validity on the 0.5B model, and a five-minute
+  3B validity pilot contained 30 of the final items; without them the count is 163/171.
+* **CacheBlend-lite is not CacheBlend.** The `blend` arms select once, by the layer-1
+  value deviation, and hold that set; the published method filters successively and
+  pipelines loading with recomputation. Claims are about the arm as implemented.
+* **Cost is token-layer work, not time.** `flops` counts recomputed (token, layer)
+  cells. It leaves out the selection layer's projections on discarded tokens, cache
+  traffic and attention work, and no arm was timed as a serving system (the context time
+  of E's `add_*` arms was never measured).
+* **F2 and F3 are narrow.** In F2 the 30-token edit changes fields of a template and the
+  200/800-token edits replace prose, so size, text type and amount reused are not
+  separated, with 45 questions per cell. F3 edits the same header six times; edits to
+  successive, interdependent passages are untested. Experiment I addresses the first.
+
 ## Mechanics (`src/kvreuse/`)
 
 | piece | what it does |
@@ -172,7 +209,9 @@ experiments below change what is cached, each along a different axis. Their arms
 results live next to the old ones and do not touch them (`src/kvreuse/methods.py`,
 `run_new.py`, `data_new.py`; analysis fixed in `analyze.py` before any 3B run, after a
 0.5B CPU smoke, and amended twice on 2026-12-02, the second time for E only: see
-"Pre-registered analysis of C, D, E" below). Prior-art notes come from a literature check on 2026-12-02 and should be
+"Pre-registered analysis of C, D, E" below). **All three have since run on the 3B model
+(2026-12-02); the results are in `RESULTS.md`.** The sections below describe the design
+and the 0.5B smokes as they were written before those runs. Prior-art notes come from a literature check on 2026-12-02 and should be
 re-read against the papers before publishing.
 
 ### C, stale-context reuse (the API user's case)
@@ -378,7 +417,7 @@ enough for this to work is exactly what the residual measures.
 
 #### E after the second amendment: why the sum fails, a gate test, an odds-normalised sum
 
-The CPU smoke below showed the plain sum failing. A co-researcher's critique gave the
+The CPU smoke below showed the plain sum failing. An external design review gave the
 reason: **softmax normalisation**. Each source changes the denominator for the others.
 One head, D reads 0 alone, ½ with A, ½ with B, ⅔ with both; the sum of the two deltas
 predicts 1. Three things were added to E for that (code in `gate.py` and the E part of
@@ -762,8 +801,9 @@ was set from the measured ratio. The ×1.3 bound covers the rest.
 
 ## Experiments F and G (branch `new-methods`): where stale reuse breaks, and two probes
 
-**Status: code, exactness tests and a 0.5B CPU smoke only. Nothing here has run on the
-3B model.** The pre-registration is the docstring of `src/kvreuse/analyze_fg.py`
+**Status: F and G ran on the 3B model on 2026-12-03; the results are in `RESULTS.md`.
+The text below is the design and the 0.5B smoke as written before that run.** The
+pre-registration is the docstring of `src/kvreuse/analyze_fg.py`
 (committed before any F/G arm ran on any model, and amended once the same day for F1's
 families; both dated there). A, B1, B2, C, D and E are untouched: F and G live in new
 modules (`boundary.py`, `data_f.py`, `probes.py`, `run_fg.py`, `analyze_fg.py`); the
@@ -839,7 +879,7 @@ the second.
 
 ### G, two measurement probes (no cache method is built)
 
-Proposed by a co-researcher (`codex-ideas/IDEAS.md`, ideas 1 and 3). 24 test prompts
+Proposed by an external design review of this project. 24 test prompts
 = the first 24 graph items of E (HotpotQA distractor, about 1.3k tokens) with C's
 instruction and a C1 header; the next 24 calibrate G2. Two equal-token-count edits
 per prompt: `header` (id and date redrawn until the token count matches) and `entity`
@@ -850,7 +890,7 @@ from another question; prompts with no such title are skipped and counted).
 attention row and head restricted to its k best visible keys (k = 8, 32; ties to the
 lowest index), question and decoding included. (a) Task F1 of that sparse model next
 to dense and `rerot`. (b) The maintenance rule, **simulated from the two fresh sparse
-traces** as IDEAS.md prescribes for the first step: a row is certified at a layer iff
+traces** as that review prescribes for the first step: a row is certified at a layer iff
 its input is clean, none of its winners is a dirty row, and no dirty visible key
 scores ≥ its k-th score (a tie counts as an entrant); uncertified rows are dirty from
 the next layer on. Reported per layer: certified (token, head) pairs and certified
@@ -985,7 +1025,7 @@ encodes 0.07 s). The explicit-attention forward of G1 has never run on a GPU: it
 What was cut to stay under 3 GPU-h: F2 and F3 use 25 questions per dataset where C1
 used 100 (about 40 primary items per condition; the CI half-width on F1 is 0.02–0.06,
 so only a degradation larger than that is detectable); F2 has no repair arm; F3 has no
-`old` yardstick; F1 has no 15 % `stale_sel`; G has 24 prompts as in IDEAS.md and the
+`old` yardstick; F1 has no 15 % `stale_sel`; G has 24 prompts as the design review proposed and the
 pieces listed above are missing.
 
 **Before the full F1, check validity on the GPU** (five minutes, and the shards are
@@ -1002,7 +1042,8 @@ ignored it (0/20 valid pairs), the 3B model may not.
 
 ## Experiment H (branch `new-methods`): primed chunk caches
 
-**Status: code, exactness tests and a 0.5B CPU smoke only.** Pre-registration:
+**Status: H ran on the 3B model on 2026-12-03; the results are in `RESULTS.md`. The
+text below is the design and the 0.5B smoke as written before that run.** Pre-registration:
 docstring of `src/kvreuse/analyze_h.py` (committed before any primed arm ran). New
 modules `primed.py`, `run_h.py`, `analyze_h.py`; A–G only gained the dispatch.
 
@@ -1210,5 +1251,5 @@ src/kvreuse/run_h.py    runner for H (reuses run_new's QA and few-shot part runn
 src/kvreuse/analyze_h.py   pre-registration (docstring) and analysis of H
 tests/                  V0-V5 + T1-T5 validation, C/D/E exactness tests (test_new_methods, test_e_composition), F/G/H exactness tests (test_boundary, test_probes, test_primed), scorer tests, four end-to-end smokes
 kaggle/                 build.py, run_template.py, kv-beyond-prefix/{run.py,kernel-metadata.json}
-RESULTS.md              results of the 2026-12-01 run (A, B1, B2); C, D, E are not in it
+RESULTS.md              results on the 3B model: A, B1, B2 (2026-12-01), C, D, E (2026-12-02), F, G, H (2026-12-03)
 ```

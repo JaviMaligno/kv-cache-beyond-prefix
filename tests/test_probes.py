@@ -1,5 +1,5 @@
-"""Exactness tests for Experiment G, two measurement probes proposed by a co-researcher
-(codex-ideas/IDEAS.md, ideas 1 and 3), written before ``kvreuse.probes`` existed.
+"""Exactness tests for Experiment G, two measurement probes proposed by an external
+design review of this project, written before ``kvreuse.probes`` existed.
 Qwen2.5-0.5B, CPU, fp32. ``uv run pytest -s tests/test_probes.py``.
 
 G1, top-k attention maintenance

@@ -7,7 +7,7 @@ Run with ``uv run pytest -s tests/test_e_composition.py`` to see the printed num
 
 What each check can catch:
 * O1-O3 (no model): the weight formula on a synthetic single attention. O1 is the
-  co-researcher's counterexample (D reads 0 alone, 1/2 with A, 1/2 with B, 2/3 with
+  counterexample given by an external design review (D reads 0 alone, 1/2 with A, 1/2 with B, 2/3 with
   both; the plain sum predicts 1). O2: exact for ANY logits, values and subset of
   sources, per query token; one source gives weight 1. O3: the m -> 0 and m -> 1 limits.
 * O4: the probe (forward hooks on q_proj, no change to ``core``) against the
