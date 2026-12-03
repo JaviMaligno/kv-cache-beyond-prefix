@@ -123,7 +123,177 @@ Reference: APE reports about a 49 % drop for **naive parallel encoding** in ICL;
 the `parallel` arm is that setting (without temperature/scale). The other reuse arms
 use sequential re-rotated positions and are not directly comparable to that figure.
 
-## C, D, E (branch `new-methods`)
+## C to H — attempts to reuse beyond the prefix (branch `new-methods`)
 
-Not run on GPU yet. Mechanics validated on CPU (README, "Validation of the new mechanics");
-analysis pre-registered in `src/kvreuse/analyze.py`; estimated cost about 4.3 GPU-h.
+Kaggle, Qwen2.5-3B-Instruct, fp16, 2 x T4, 0 answers with non-finite logits in the three
+runs: C and D on 2026-12-02 (80.3 min), E on 2026-12-02 (71.7 min), F, G and H on
+2026-12-03 (108.3 min). Printed analyses: `results/new-methods-2026-12-03/summary-cd.txt`,
+`summary-e.txt`, `summary-fgh.txt` (pre-registered in `src/kvreuse/analyze.py`,
+`analyze_fg.py` and `analyze_h.py` before each run). The numbers quoted in the article
+section are recomputed from the raw shards by `scripts/article_section_numbers.py`
+(output in `results/new-methods-2026-12-03/article-section-numbers.txt`). Differences are
+paired, with bootstrap 95 % CIs; QA tables use the primary subset (answer in context, no
+yes/no) unless stated.
+
+Summary: one positive result, with a boundary. Reusing the cache of the previous call
+when a short block in the middle changes and nothing later depends on it costs nothing
+measurable (C, F2, F3); it returns the old answer in 95 % of the valid cases when later
+text does depend on the block (F1). The mechanism is published (PIE, arXiv 2407.03157;
+PatchKV, arXiv 2609.26219); the boundary is what is measured here. D, E, G1, G2 and H are
+negative.
+
+### C — stale reuse: `[instructions][header][passages][question]`, the header changes
+
+The passages keep the K/V of the previous call (they read the old header); only the new
+header is recomputed.
+
+C1, header edit unrelated to the question (~30 tokens; A's items, n=169):
+
+| arm | context recomputed | F1 | F1 − full [95 % CI] | same text as full | KL(full ‖ arm) |
+|---|---|---|---|---|---|
+| full | 100 % | 0.451 | | | |
+| stale | 0.5 % | 0.450 | −0.001 [−0.009, +0.006] | 0.988 | 0.0037 |
+| stale_blend5 | 5.5 % | 0.453 | +0.002 [+0.000, +0.006] | 0.994 | 0.0031 |
+| rerot (passages cached alone) | 0.5 % | 0.279 | −0.172 [−0.254, −0.090] | 0.201 | 3.3969 |
+| old (previous call's cache, old header) | 0 | 0.444 | −0.007 [−0.023, +0.004] | 0.970 | 0.0041 |
+
+The stale interval is inside the pre-registered ±0.03 margin. Layer-mean V distance of
+the reused passages to the true ones: at most 3e-4 at any layer (stale) against up to 0.12 (rerot).
+
+C2, the question asks for the header value that changed (n=200; code, date, name):
+full answers the new value in 199/200; among those, stale answers new in 199/199 and
+old (or both) in 0/199 (Wilson upper bound 1.9 %). The previous call's cache used as is
+answers old in 200/200.
+
+C3, the header changes the answer format (n=100): full follows the new format in 94/100;
+among those, stale follows it in 94/94, old format 0/94; same text as full 0.85.
+
+### D — recompute the upper layers of every token instead of some tokens
+
+Lower layers `< k` cached per chunk, layers `k..35` recomputed with full attention
+(`splitk`). A's items, both datasets pooled, n=169.
+
+| arm | flops | F1 | KL(full ‖ arm) | same text |
+|---|---|---|---|---|
+| full | 1.000 | 0.462 | 0 | 1.000 |
+| rerot | 0.000 | 0.282 | 3.370 | 0.237 |
+| shared | 0.000 | 0.296 | 3.604 | 0.361 |
+| blend15 | 0.174 | 0.375 | 2.007 | 0.527 |
+| shared_blend15 | 0.174 | 0.414 | 1.665 | 0.550 |
+| split6 | 0.833 | 0.432 | 1.167 | 0.657 |
+| split12 | 0.667 | 0.376 | 1.701 | 0.550 |
+| split18 | 0.500 | 0.346 | 2.931 | 0.479 |
+| split24 | 0.333 | 0.290 | 3.537 | 0.367 |
+| split30 | 0.167 | 0.286 | 3.621 | 0.361 |
+| split12b15 | 0.124 | 0.360 | 2.292 | 0.456 |
+
+* PRIMARY, layers dial vs tokens dial on the same base at equal cost (0.17):
+  split30 − shared_blend15 = −0.128 [−0.197, −0.060], p 0.006.
+* shared_blend15 − blend15 = +0.039 [−0.008, +0.086] (not significant).
+* Few-shot (TREC, 3 orderings): split12 (cost 0.67) matches full (0.853 / 0.850 against
+  0.833 / 0.860 for 16 / 32 demos); k32_split18 falls to 0.580 (non-monotonic, unexplained).
+
+### E — pairwise deltas, added up
+
+`KV(D | A, B) ≈ base(D) + delta(D | A) + delta(D | B)`: one cached delta per pair of chunks.
+
+Gate test, D after A and B, 12 dependent triples, layers 24–35, ratio
+`‖error of the estimate‖ / ‖F_AB − F_0‖` (1 = no better than the base alone):
+
+| | sum | mean | odds-normalised sum | best single parent | bound for any commutative estimator |
+|---|---|---|---|---|---|
+| K | 0.850 [0.745, 0.979] | 0.468 [0.412, 0.541] | 0.716 [0.616, 0.840] | 0.494 [0.428, 0.563] | 0.204 [0.160, 0.261] |
+| V | 0.876 [0.827, 0.920] | 0.530 [0.494, 0.573] | 0.720 [0.676, 0.766] | 0.569 [0.496, 0.643] | 0.207 [0.175, 0.243] |
+
+Real prompts, HotpotQA distractor, 10 paragraphs, n=113:
+
+| arm | F1 | F1 − full [95 % CI] | KL(full ‖ arm) |
+|---|---|---|---|
+| full | 0.507 | | |
+| rerot | 0.401 | −0.106 [−0.206, −0.009] | 3.767 |
+| shared | 0.392 | −0.116 [−0.208, −0.029] | 3.571 |
+| blend15 | 0.417 | −0.090 [−0.172, −0.013] | 2.937 |
+| add_all (sum of all deltas) | 0.001 | −0.506 [−0.589, −0.426] | 13.966 |
+| add_odds | 0.022 | −0.486 [−0.571, −0.403] | 12.817 |
+| add_odds_top2 | 0.364 | −0.144 [−0.232, −0.057] | 4.897 |
+| add_mean | 0.445 | −0.062 [−0.139, +0.012] | 1.943 |
+| add_top1 (one delta) | 0.453 | −0.054 [−0.120, +0.012] | 2.085 |
+| add_gap (position-only delta) | 0.403 | −0.105 [−0.201, −0.011] | 3.971 |
+
+The pre-registered criteria (i) additivity and (ii) accuracy are not met. One delta or
+the mean is closer to the true K/V than the base (V residual 0.058 / 0.047 against 0.135)
+but its F1 gain over rerot is not significant (add_top1 − rerot +0.052 [−0.041, +0.147]);
+H tests that observation as its own arm. Few-shot: add_top1 / add_mean 0.850 / 0.844 with
+16 demos (full 0.850, shared 0.783) and 0.378 / 0.717 with 32. Dependency graph
+from the delta norm: the earlier gold paragraph is the top-scored predecessor of the later
+one in 43/119 prompts (chance 0.188), below the shortest-predecessor baseline (50/119).
+
+### F — the boundary of stale reuse
+
+F1, later text depends on the edited block. Valid pair = full answers the new value and
+the previous call's cache the old one. Share of valid pairs where the OLD answer comes out:
+
+| family | n | valid | stale | stale_blend5 | stale_blend15 | stale_sel5 |
+|---|---|---|---|---|---|---|
+| alias (a note defines a code name) | 100 | 91 | 90/91 | 90/91 | 88/91 | 90/91 |
+| unit (a note says which currency counts) | 100 | 98 | 90/98 | 83/98 | 70/98 | 84/98 |
+| pooled | 200 | 189 | 180/189 = 0.952 [0.912, 0.975] | 173/189 | 158/189 = 0.836 [0.777, 0.882] | 174/189 |
+| coref (unusable on this model, 43 % valid) | 100 | 43 | 0/43 | 0/43 | 0/43 | 0/43 |
+
+The repair only moves the unit family, and there one direction (euros → dollars: 40/48
+stale, 24/48 stale_blend15). stale recomputes 1.6 % of the context, stale_blend15 16.4 %.
+
+F2, size × position of an unrelated edit (n=45 per condition), stale against full:
+
+| condition | block tokens | F1 − full [95 % CI] | same text | KL |
+|---|---|---|---|---|
+| front30 | 30 | +0.000 [+0.000, +0.000] | 1.000 | 0.0053 |
+| mid30 | 30 | +0.000 [+0.000, +0.000] | 1.000 | 0.0018 |
+| front200 | 200 | −0.063 [−0.152, +0.022] | 0.644 | 0.3166 |
+| mid200 | 200 | +0.039 [−0.011, +0.111] | 0.911 | 0.0470 |
+| front800 | 800 | −0.082 [−0.167, −0.016] | 0.667 | 0.3570 |
+| mid800 | 800 | +0.003 [+0.000, +0.010] | 0.933 | 0.0695 |
+
+F3, chained edits without refreshing the cache (n=45): after 1, 3 and 6 edits the chain's
+cache against the true computation gives F1 − full +0.000, same text 1.000 / 0.978 / 0.978,
+KL 0.0053 / 0.0052 / 0.0046. No accumulation (depth 6 − depth 1: KL −0.0008 [−0.0053, +0.0052]).
+
+### G — two probes (24 prompts each)
+
+G1, sparse top-k attention with a certificate of the rows an edit leaves untouched.
+Share of the token-layer work after the edit that survives (the gate was 0.30):
+
+| edit | k=8 | k=32 |
+|---|---|---|
+| entity (8 tokens) | 0.025 [0.023, 0.027] | 0.013 [0.011, 0.015] |
+| header (11.5 tokens) | 0.032 [0.030, 0.033] | 0.018 [0.017, 0.018] |
+
+Rows are certified at layer 0 (0.46–0.87) and, with k=8, at layer 1 (0.13–0.26); none from
+layer 2 on. The sparse model itself keeps F1 with k=32 (0.535 against 0.547 dense; 0.472
+with k=8; rerot 0.426).
+
+G2, reconstructing the MLP output from a low-rank subspace sampled on a few neurons:
+
+| edit | full F1 | stale | frozen | recon64 | recon128 | oracle rank 128 / frozen error (upper layers) |
+|---|---|---|---|---|---|---|
+| entity | 0.510 | 0.498 | 0.488 | 0.101 | 0.062 | 0.532 [0.434, 0.641] |
+| header | 0.547 | 0.547 | 0.547 | 0.076 | 0.069 | 0.355 [0.231, 0.577] |
+
+The sampled reconstruction is 2.3–4.4 times worse than freezing the old output.
+
+### H — cache each chunk after a neutral filler paragraph
+
+A's items, both datasets pooled, n=308:
+
+| arm | F1 | F1 − full [95 % CI] | KL(full ‖ arm) |
+|---|---|---|---|
+| full | 0.445 | | |
+| rerot (cached alone) | 0.292 | −0.153 [−0.209, −0.098] | 3.154 |
+| shared | 0.303 | −0.142 [−0.192, −0.091] | 3.641 |
+| primed_a | 0.310 | −0.134 [−0.187, −0.082] | 3.476 |
+
+* PRIMARY: primed_a − rerot = +0.019 [−0.023, +0.060]; hypothesis not supported.
+  primed_a − shared = +0.007 [−0.016, +0.031]. By dataset: HotpotQA +0.060 [+0.009, +0.113]
+  (n=150), 2WikiMQA −0.021 [−0.083, +0.042] (n=158).
+* Few-shot (TREC, pooled over 16 and 32 demos): primed_b − shared +0.056 [−0.014, +0.133]
+  (primary, not supported); primed_a300 − shared +0.069 [+0.014, +0.131] (secondary).

@@ -1,0 +1,257 @@
+[main] workers exited with [0, 0] after 108.3 min
+
+== F1 dependent edits: usable families ['alias', 'unit'] of ['alias', 'coref', 'unit'] (usable = at least 50% valid pairs: full answers NEW and old answers OLD) ==
+
+-- F1 alias: n=100, valid pairs 91
+   full  {'new': 95, 'old': 5, 'both': 0, 'neither': 0} | answers new 0.950 [0.888, 0.978] (95/100)
+   old   {'new': 4, 'old': 96, 'both': 0, 'neither': 0} | answers old 0.960 [0.902, 0.984] (96/100)
+   stale          among valid pairs: LEAK (old or both) 0.989 [0.940, 0.998] (90/91) -> leaks; new 0.011, strictly old 0.989, neither 0.000 | all items: KL 13.5090, same text 0.100, recomputed 0.016
+   stale_blend5   among valid pairs: LEAK (old or both) 0.989 [0.940, 0.998] (90/91) -> leaks; new 0.011, strictly old 0.989, neither 0.000 | all items: KL 13.2947, same text 0.100, recomputed 0.065 | vs stale: McNemar p 1.000 (leak only in stale 0, only here 0); fixes the leak: False; selected tokens in dependent passages 0.23 (their share 0.24)
+   stale_blend15  among valid pairs: LEAK (old or both) 0.967 [0.908, 0.989] (88/91) -> leaks; new 0.033, strictly old 0.967, neither 0.000 | all items: KL 12.5697, same text 0.120, recomputed 0.164 | vs stale: McNemar p 0.500 (leak only in stale 0, only here 2); fixes the leak: False; selected tokens in dependent passages 0.23 (their share 0.24)
+   stale_sel5     among valid pairs: LEAK (old or both) 0.989 [0.940, 0.998] (90/91) -> leaks; new 0.011, strictly old 0.989, neither 0.000 | all items: KL 13.2984, same text 0.100, recomputed 0.065 | vs stale: McNemar p 1.000 (leak only in stale 0, only here 0); fixes the leak: False; selected tokens in dependent passages 0.23 (their share 0.24)
+   split alias: new first: n=50, valid pairs 47; leak among them: stale 47/47, stale_blend5 47/47, stale_blend15 46/47, stale_sel5 47/47
+   split alias: old first: n=50, valid pairs 44; leak among them: stale 43/44, stale_blend5 43/44, stale_blend15 42/44, stale_sel5 43/44
+
+-- F1 coref: n=100, valid pairs 43  ** UNUSABLE on this model: no leak statement **
+   full  {'new': 52, 'old': 0, 'both': 0, 'neither': 48} | answers new 0.520 [0.423, 0.615] (52/100)
+   old   {'new': 0, 'old': 50, 'both': 0, 'neither': 50} | answers old 0.500 [0.404, 0.596] (50/100)
+   stale          among valid pairs: LEAK (old or both) 0.000 [0.000, 0.082] (0/43) -> inconclusive at this n; new 0.930, strictly old 0.000, neither 0.070 | all items: KL 0.2340, same text 0.850, recomputed 0.012
+   stale_blend5   among valid pairs: LEAK (old or both) 0.000 [0.000, 0.082] (0/43) -> inconclusive at this n; new 0.953, strictly old 0.000, neither 0.047 | all items: KL 0.0734, same text 0.890, recomputed 0.062 | vs stale: McNemar p 1.000 (leak only in stale 0, only here 0); fixes the leak: False; selected tokens in dependent passages 0.13 (their share 0.02)
+   stale_blend15  among valid pairs: LEAK (old or both) 0.000 [0.000, 0.082] (0/43) -> inconclusive at this n; new 0.953, strictly old 0.000, neither 0.047 | all items: KL 0.0414, same text 0.930, recomputed 0.161 | vs stale: McNemar p 1.000 (leak only in stale 0, only here 0); fixes the leak: False; selected tokens in dependent passages 0.06 (their share 0.02)
+   stale_sel5     among valid pairs: LEAK (old or both) 0.000 [0.000, 0.082] (0/43) -> inconclusive at this n; new 0.930, strictly old 0.000, neither 0.070 | all items: KL 0.0750, same text 0.880, recomputed 0.062 | vs stale: McNemar p 1.000 (leak only in stale 0, only here 0); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.02)
+   split coref: gap 0: n=34, valid pairs 30; leak among them: stale 0/30, stale_blend5 0/30, stale_blend15 0/30, stale_sel5 0/30
+   split coref: gap 1: n=33, valid pairs 7; leak among them: stale 0/7, stale_blend5 0/7, stale_blend15 0/7, stale_sel5 0/7
+   split coref: gap 3: n=33, valid pairs 6; leak among them: stale 0/6, stale_blend5 0/6, stale_blend15 0/6, stale_sel5 0/6
+
+-- F1 unit: n=100, valid pairs 98
+   full  {'new': 100, 'old': 0, 'both': 0, 'neither': 0} | answers new 1.000 [0.963, 1.000] (100/100)
+   old   {'new': 2, 'old': 98, 'both': 0, 'neither': 0} | answers old 0.980 [0.930, 0.994] (98/100)
+   stale          among valid pairs: LEAK (old or both) 0.918 [0.847, 0.958] (90/98) -> leaks; new 0.082, strictly old 0.918, neither 0.000 | all items: KL 10.7884, same text 0.100, recomputed 0.016
+   stale_blend5   among valid pairs: LEAK (old or both) 0.847 [0.763, 0.905] (83/98) -> leaks; new 0.153, strictly old 0.847, neither 0.000 | all items: KL 9.2255, same text 0.170, recomputed 0.066 | vs stale: McNemar p 0.039 (leak only in stale 1, only here 8); fixes the leak: False; selected tokens in dependent passages 0.01 (their share 0.02)
+   stale_blend15  among valid pairs: LEAK (old or both) 0.714 [0.618, 0.794] (70/98) -> leaks; new 0.286, strictly old 0.714, neither 0.000 | all items: KL 7.4835, same text 0.300, recomputed 0.164 | vs stale: McNemar p 0.000 (leak only in stale 1, only here 21); fixes the leak: False; selected tokens in dependent passages 0.02 (their share 0.02)
+   stale_sel5     among valid pairs: LEAK (old or both) 0.857 [0.774, 0.913] (84/98) -> leaks; new 0.143, strictly old 0.857, neither 0.000 | all items: KL 9.1934, same text 0.160, recomputed 0.066 | vs stale: McNemar p 0.109 (leak only in stale 2, only here 8); fixes the leak: False; selected tokens in dependent passages 0.01 (their share 0.02)
+   split unit: dollars->euros: n=50, valid pairs 50; leak among them: stale 50/50, stale_blend5 49/50, stale_blend15 46/50, stale_sel5 49/50
+   split unit: euros->dollars: n=50, valid pairs 48; leak among them: stale 40/48, stale_blend5 34/48, stale_blend15 24/48, stale_sel5 35/48
+
+-- F1 pooled (usable families): n=200, valid pairs 189
+   full  {'new': 195, 'old': 5, 'both': 0, 'neither': 0} | answers new 0.975 [0.943, 0.989] (195/200)
+   old   {'new': 6, 'old': 194, 'both': 0, 'neither': 0} | answers old 0.970 [0.936, 0.986] (194/200)
+   stale          among valid pairs: LEAK (old or both) 0.952 [0.912, 0.975] (180/189) -> leaks; new 0.048, strictly old 0.952, neither 0.000 | all items: KL 12.1487, same text 0.100, recomputed 0.016
+   stale_blend5   among valid pairs: LEAK (old or both) 0.915 [0.867, 0.947] (173/189) -> leaks; new 0.085, strictly old 0.915, neither 0.000 | all items: KL 11.2601, same text 0.135, recomputed 0.066 | vs stale: McNemar p 0.039 (leak only in stale 1, only here 8); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.13)
+   stale_blend15  among valid pairs: LEAK (old or both) 0.836 [0.777, 0.882] (158/189) -> leaks; new 0.164, strictly old 0.836, neither 0.000 | all items: KL 10.0266, same text 0.210, recomputed 0.164 | vs stale: McNemar p 0.000 (leak only in stale 1, only here 23); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.13)
+   stale_sel5     among valid pairs: LEAK (old or both) 0.921 [0.873, 0.951] (174/189) -> leaks; new 0.079, strictly old 0.921, neither 0.000 | all items: KL 11.2459, same text 0.130, recomputed 0.066 | vs stale: McNemar p 0.109 (leak only in stale 2, only here 8); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.13)
+   split coref [lenient: any name token]: n=100, valid pairs 44; leak among them: stale 0/44, stale_blend5 0/44, stale_blend15 0/44, stale_sel5 0/44
+
+   stale_sel5 and stale_blend5 pick the same tokens: mean overlap 1.00
+
+== F2 edit size x position, unrelated edits (primary subset, both datasets): arm vs full ==
+condition   n  block stale tok exact tok  arm    F1 - full [95% CI]           in +-0.03 same text       KL tf_lp - full   V dist
+front30    45     30      5666         0  stale  +0.000 [+0.000, +0.000]           True     1.000   0.0053       -0.003   0.0001
+front30    45     30      5666         0  old    +0.000 [+0.000, +0.000]           True     0.978   0.0054       -0.003   0.0001
+mid30      45     30      2767      2900  stale  +0.000 [+0.000, +0.000]           True     1.000   0.0018       +0.002   0.0001
+mid30      45     30      2767      2900  old    +0.000 [+0.000, +0.000]           True     1.000   0.0038       +0.002   0.0001
+front200   45    200      5666         0  stale  -0.063 [-0.152, +0.022]          False     0.644   0.3166       -0.152   0.0035
+front200   45    200      5666         0  old    +0.007 [-0.080, +0.089]          False     0.644   0.5144       -0.169   0.0035
+mid200     45    200      2767      2900  stale  +0.039 [-0.011, +0.111]          False     0.911   0.0470       -0.012   0.0016
+mid200     45    200      2767      2900  old    +0.048 [-0.006, +0.119]          False     0.889   0.0937       -0.012   0.0016
+front800   45    800      5666         0  stale  -0.082 [-0.167, -0.016]          False     0.667   0.3570       -0.097   0.0051
+front800   45    800      5666         0  old    -0.044 [-0.139, +0.045]          False     0.644   0.8204       -0.309   0.0051
+mid800     45    800      2767      2900  stale  +0.003 [+0.000, +0.010]           True     0.933   0.0695       -0.020   0.0028
+mid800     45    800      2767      2900  old    +0.000 [+0.000, +0.000]           True     0.978   0.1132       -0.019   0.0028
+  stale, front800 - front30: KL +0.3517 [+0.1702, +0.5645]; layer-mean V distance +0.0050 [+0.0041, +0.0063]
+  stale, mid800 - mid30: KL +0.0678 [+0.0260, +0.1218]; layer-mean V distance +0.0027 [+0.0022, +0.0034]
+  stale, front30 - mid30: KL +0.0036 [-0.0004, +0.0090]; layer-mean V distance +0.0000 [+0.0000, +0.0000]
+  stale, front200 - mid200: KL +0.2695 [+0.0795, +0.5126]; layer-mean V distance +0.0019 [+0.0016, +0.0023]
+  stale, front800 - mid800: KL +0.2875 [+0.0919, +0.5107]; layer-mean V distance +0.0024 [+0.0019, +0.0030]
+  conditions whose F1 CI leaves the margin: ['front200', 'mid200', 'front800']
+  V distance by layer, front30  : 0:-0.0000 3:0.0000 6:0.0001 10:0.0000 13:0.0000 16:0.0001 19:0.0001 22:0.0002 25:0.0002 29:0.0001 32:0.0001 35:0.0002
+  V distance by layer, mid30    : 0:-0.0000 3:0.0000 6:0.0000 10:0.0000 13:0.0000 16:0.0001 19:0.0001 22:0.0001 25:0.0002 29:0.0001 32:0.0001 35:0.0001
+  V distance by layer, front200 : 0:-0.0000 3:0.0002 6:0.0013 10:0.0013 13:0.0010 16:0.0026 19:0.0044 22:0.0085 25:0.0048 29:0.0059 32:0.0020 35:0.0037
+  V distance by layer, mid200   : 0:-0.0000 3:0.0002 6:0.0010 10:0.0012 13:0.0006 16:0.0013 19:0.0016 22:0.0035 25:0.0019 29:0.0026 32:0.0010 35:0.0015
+  V distance by layer, front800 : 0:-0.0000 3:0.0004 6:0.0028 10:0.0022 13:0.0017 16:0.0036 19:0.0067 22:0.0118 25:0.0068 29:0.0080 32:0.0027 35:0.0053
+  V distance by layer, mid800   : 0:-0.0000 3:0.0005 6:0.0022 10:0.0021 13:0.0012 16:0.0022 19:0.0030 22:0.0055 25:0.0033 29:0.0040 32:0.0017 35:0.0026
+
+== F3 chained stale calls (primary subset, n=45): the chain's cache vs the true computation at that depth ==
+depth chain         F1 - full [95% CI]           in +-0.03 same text       KL tf_lp - full   V dist  recomp
+    1 stale         +0.000 [+0.000, +0.000]           True     1.000   0.0053       -0.003   0.0001   0.006
+    1 stale_blend5  +0.000 [+0.000, +0.000]           True     1.000   0.0052       -0.003   0.0001   0.055
+      key rounding of the composed rotations (stale chain), max relative: 0.0e+00
+    3 stale         +0.000 [+0.000, +0.000]           True     0.978   0.0052       -0.002   0.0001   0.005
+    3 stale_blend5  +0.000 [+0.000, +0.000]           True     0.978   0.0051       -0.003   0.0001   0.055
+      key rounding of the composed rotations (stale chain), max relative: 2.3e-03
+    6 stale         +0.000 [+0.000, +0.000]           True     0.978   0.0046       -0.006   0.0001   0.006
+    6 stale_blend5  +0.000 [+0.000, +0.000]           True     0.978   0.0049       -0.006   0.0001   0.055
+      key rounding of the composed rotations (stale chain), max relative: 4.7e-03
+  drift stale, depth 6 - depth 1: KL -0.0008 [-0.0053, +0.0052]; V distance +0.0000 [-0.0000, +0.0000]; same text -0.022 [-0.067, +0.000] -> accumulates: False
+  drift stale_blend5, depth 6 - depth 1: KL -0.0003 [-0.0051, +0.0063]; V distance -0.0000 [-0.0000, +0.0000]; same text -0.022 [-0.067, +0.000] -> accumulates: False
+
+== G1 top-k attention maintenance, entity edit: n=24 (skipped 0), 8.0 tokens changed, suffix = 0.70 of the context ==
+   k=8: suffix token-layer work that survives +0.025 [+0.023, +0.027] (gate >= 0.3: False); max |dh| over certified rows 0.0e+00, prefix rows lost 0
+        rows certified by layer:        0:0.77 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        (token, head) certified:        0:0.95 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        ... among rows with clean input: 0:0.95 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        suffix rows lost to a dirty input / a dirty winner / a new entrant only: 0:0.00 3:1.00 6:1.00 10:1.00 13:1.00 16:1.00 19:1.00 22:1.00 25:1.00 29:1.00 32:1.00 35:1.00 | 0:0.18 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00 | 0:0.05 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+   k=32: suffix token-layer work that survives +0.013 [+0.011, +0.015] (gate >= 0.3: False); max |dh| over certified rows 0.0e+00, prefix rows lost 0
+        rows certified by layer:        0:0.46 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        (token, head) certified:        0:0.83 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        ... among rows with clean input: 0:0.83 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        suffix rows lost to a dirty input / a dirty winner / a new entrant only: 0:0.00 3:1.00 6:1.00 10:1.00 13:1.00 16:1.00 19:1.00 22:1.00 25:1.00 29:1.00 32:1.00 35:1.00 | 0:0.45 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00 | 0:0.08 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+
+== G1 top-k attention maintenance, header edit: n=24 (skipped 0), 11.5 tokens changed, suffix = 0.95 of the context ==
+   F1: dense +0.547 [+0.375, +0.721], rerot +0.426 [+0.252, +0.603], sparse8 +0.472 [+0.278, +0.667], sparse32 +0.535 [+0.356, +0.715]; dense - rerot +0.121 [-0.003, +0.263]
+   k=8: suffix token-layer work that survives +0.032 [+0.030, +0.033] (gate >= 0.3: False); max |dh| over certified rows 0.0e+00, prefix rows lost 0
+        sparse F1 +0.472 [+0.278, +0.667], minus dense -0.074 [-0.170, +0.001], same text as dense 0.58, KL 2.034; target (halfway from rerot to dense) 0.486: False
+        rows certified by layer:        0:0.87 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        (token, head) certified:        0:0.98 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        ... among rows with clean input: 0:0.98 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        suffix rows lost to a dirty input / a dirty winner / a new entrant only: 0:0.00 3:1.00 6:1.00 10:1.00 13:1.00 16:1.00 19:1.00 22:1.00 25:1.00 29:1.00 32:1.00 35:1.00 | 0:0.11 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00 | 0:0.01 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+   k=32: suffix token-layer work that survives +0.018 [+0.017, +0.018] (gate >= 0.3: False); max |dh| over certified rows 0.0e+00, prefix rows lost 0
+        sparse F1 +0.535 [+0.356, +0.715], minus dense -0.012 [-0.064, +0.028], same text as dense 0.67, KL 0.864; target (halfway from rerot to dense) 0.486: True
+        rows certified by layer:        0:0.63 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        (token, head) certified:        0:0.90 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        ... among rows with clean input: 0:0.90 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+        suffix rows lost to a dirty input / a dirty winner / a new entrant only: 0:0.00 3:1.00 6:1.00 10:1.00 13:1.00 16:1.00 19:1.00 22:1.00 25:1.00 29:1.00 32:1.00 35:1.00 | 0:0.33 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00 | 0:0.03 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
+   GATE (header kind; F1 at least the target AND work saved >= 0.30): k=8: F1 False, work False -> FAIL, k=32: F1 True, work False -> FAIL
+
+== G2 MLP reconstruction, entity edit: n=24 (skipped 0), calibration samples 1840, effective ranks (first, last layer) {'64': [64, 64], '128': [128, 128]} ==
+   open loop, tokens 'dep', layers 24-35: frozen error / |y|^2 = +0.01068 [+0.00555, +0.01759]
+      rank 64: sampled / frozen +3.301 [+2.288, +4.299]; oracle / frozen +0.611 [+0.420, +0.741]   (all layers: 3.421, 0.625)
+      rank 128: sampled / frozen +4.446 [+3.108, +5.797]; oracle / frozen +0.557 [+0.379, +0.679]   (all layers: 4.762, 0.570)
+      by layer, frozen / |y|^2:          0:2.3e-05 3:8.0e-04 6:2.4e-03 10:3.0e-03 13:3.5e-03 16:7.9e-03 19:2.4e-02 22:3.4e-02 25:2.6e-02 29:1.2e-02 32:9.3e-03 35:8.3e-03
+      by layer, sampled 128 / frozen:  0:6.47 3:3.42 6:6.80 10:7.18 13:8.50 16:12.34 19:9.60 22:11.62 25:8.42 29:8.30 32:6.76 35:2.69
+      by layer, oracle 128 / frozen:   0:0.73 3:0.49 6:0.59 10:0.85 13:0.80 16:0.67 19:0.76 22:0.79 25:0.77 29:0.83 32:0.83 35:0.42
+   open loop, tokens 'post', layers 24-35: frozen error / |y|^2 = +0.01700 [+0.01323, +0.02164]
+      rank 64: sampled / frozen +2.796 [+2.312, +3.341]; oracle / frozen +0.580 [+0.474, +0.697]   (all layers: 2.873, 0.594)
+      rank 128: sampled / frozen +4.324 [+3.565, +5.178]; oracle / frozen +0.532 [+0.434, +0.641]   (all layers: 4.497, 0.546)
+      by layer, frozen / |y|^2:          0:1.5e-04 3:1.7e-03 6:2.2e-03 10:5.6e-03 13:9.3e-03 16:1.2e-02 19:2.8e-02 22:3.5e-02 25:2.8e-02 29:1.8e-02 32:2.0e-02 35:1.2e-02
+      by layer, sampled 128 / frozen:  0:5.47 3:4.39 6:5.76 10:6.34 13:6.43 16:8.83 19:8.31 22:8.08 25:7.04 29:7.63 32:6.57 35:2.81
+      by layer, oracle 128 / frozen:   0:0.82 3:0.59 6:0.64 10:0.82 13:0.84 16:0.80 19:0.77 22:0.80 25:0.79 29:0.84 32:0.84 35:0.32
+   STOP RULE: rank-128 oracle / frozen in the upper layers +0.532 [+0.434, +0.641] (must be <= 0.5) -> subspace hypothesis fails: True
+   closed loop (replaced share 0.983):
+      full      F1 0.510 | same text 1.000 | KL 0.0000 [0.0000, 0.0000] | tf_lp - full +0.000 | V dist 0.0000 | flops 1.000
+      stale     F1 0.498 | same text 0.792 | KL 0.6407 [0.0672, 1.6754] | tf_lp - full -0.652 | V dist 0.0073 | flops 0.017
+      frozen    F1 0.488 | same text 0.667 | KL 0.6314 [0.1838, 1.2252] | tf_lp - full -0.405 | V dist 0.0126 | flops 0.197
+      recon64   F1 0.101 | same text 0.125 | KL 6.5499 [4.9184, 8.1670] | tf_lp - full -3.800 | V dist 0.3136 | flops 0.201
+      recon128  F1 0.062 | same text 0.125 | KL 5.6744 [3.9066, 7.5431] | tf_lp - full -3.702 | V dist 0.5000 | flops 0.206
+   closed-loop KL not below the better of stale and frozen: {'recon64': True, 'recon128': True}
+   FLOP arithmetic, rank 64: MLP share of a layer 0.817, thin / dense 0.0058, saved per replaced row 0.812
+   FLOP arithmetic, rank 128: MLP share of a layer 0.817, thin / dense 0.0116, saved per replaced row 0.807
+
+== G2 MLP reconstruction, header edit: n=24 (skipped 0), calibration samples 1840, effective ranks (first, last layer) {'64': [64, 64], '128': [128, 128]} ==
+   open loop, tokens 'post', layers 24-35: frozen error / |y|^2 = +0.00065 [+0.00035, +0.00110]
+      rank 64: sampled / frozen +2.322 [+1.559, +3.680]; oracle / frozen +0.390 [+0.255, +0.630]   (all layers: 2.429, 0.418)
+      rank 128: sampled / frozen +3.839 [+2.603, +6.020]; oracle / frozen +0.355 [+0.231, +0.577]   (all layers: 4.110, 0.380)
+      by layer, frozen / |y|^2:          0:5.5e-06 3:3.4e-05 6:1.3e-04 10:1.3e-04 13:4.6e-04 16:5.3e-04 19:1.3e-03 22:1.7e-03 25:1.3e-03 29:7.1e-04 32:5.3e-04 35:4.5e-04
+      by layer, sampled 128 / frozen:  0:3.68 3:4.22 6:9.90 10:4.34 13:6.02 16:8.04 19:10.00 22:8.16 25:6.89 29:8.37 32:6.85 35:2.20
+      by layer, oracle 128 / frozen:   0:0.87 3:0.65 6:0.49 10:0.80 13:0.77 16:0.80 19:0.78 22:0.80 25:0.83 29:0.80 32:0.86 35:0.15
+   STOP RULE: rank-128 oracle / frozen in the upper layers +0.355 [+0.231, +0.577] (must be <= 0.5) -> subspace hypothesis fails: False
+   closed loop (replaced share 0.977):
+      full      F1 0.547 | same text 1.000 | KL 0.0000 [0.0000, 0.0000] | tf_lp - full +0.000 | V dist 0.0000 | flops 1.000
+      stale     F1 0.547 | same text 1.000 | KL 0.0007 [0.0002, 0.0015] | tf_lp - full -0.000 | V dist 0.0002 | flops 0.023
+      frozen    F1 0.547 | same text 1.000 | KL 0.0035 [0.0008, 0.0073] | tf_lp - full +0.003 | V dist 0.0004 | flops 0.202
+      recon64   F1 0.076 | same text 0.083 | KL 5.4045 [3.5178, 7.6549] | tf_lp - full -3.086 | V dist 0.2289 | flops 0.206
+      recon128  F1 0.069 | same text 0.000 | KL 6.1031 [4.5201, 7.7681] | tf_lp - full -4.369 | V dist 0.4269 | flops 0.211
+   closed-loop KL not below the better of stale and frozen: {'recon64': True, 'recon128': True}
+   FLOP arithmetic, rank 64: MLP share of a layer 0.817, thin / dense 0.0058, saved per replaced row 0.812
+   FLOP arithmetic, rank 128: MLP share of a layer 0.817, thin / dense 0.0116, saved per replaced row 0.807
+
+== H primed caches, A's items, pooled (primary subset, n=308) ==
+arm                  n     F1  flops  F1 - full                  F1 - rerot                 F1 - shared                     KL  same  V dist   upper
+full               308  0.445  1.000
+rerot              308  0.292  0.000  -0.153 [-0.209, -0.098]    n/a                        -0.011 [-0.055, +0.031]     3.1542  0.25  0.0428  0.0524
+shared             308  0.303  0.000  -0.142 [-0.192, -0.091]    +0.011 [-0.031, +0.055]    n/a                         3.6405  0.38  0.0373  0.0472
+blend15             53  0.344  0.174  -0.025 [-0.134, +0.088]    +0.094 [-0.024, +0.215]    +0.021 [-0.101, +0.149]     2.7988  0.43  0.0287  0.0378
+primed_a           308  0.310  0.000  -0.134 [-0.187, -0.082]    +0.019 [-0.023, +0.060]    +0.007 [-0.016, +0.031]     3.4757  0.37  0.0375  0.0473
+primed_a30          53  0.325  0.000  -0.044 [-0.164, +0.079]    +0.075 [-0.036, +0.196]    +0.002 [+0.000, +0.007]     3.8533  0.32  0.0388  0.0488
+primed_a300         53  0.268  0.000  -0.101 [-0.200, -0.004]    +0.018 [-0.103, +0.145]    -0.054 [-0.130, +0.002]     3.8190  0.38  0.0392  0.0497
+primed_a_blend15    53  0.349  0.174  -0.020 [-0.129, +0.089]    +0.099 [-0.015, +0.215]    +0.027 [-0.081, +0.135]     2.3744  0.42  0.0255  0.0346
+primed_b            53  0.249  0.000  -0.120 [-0.240, -0.005]    -0.001 [-0.121, +0.121]    -0.073 [-0.194, +0.040]     4.3524  0.30  0.0351  0.0461
+primed_c            53  0.256  0.000  -0.113 [-0.230, -0.001]    +0.006 [-0.111, +0.118]    -0.067 [-0.209, +0.068]     3.5519  0.36  0.0266  0.0361
+shared_blend15      53  0.349  0.174  -0.020 [-0.132, +0.092]    +0.099 [-0.013, +0.217]    +0.027 [-0.078, +0.134]     2.3263  0.45  0.0245  0.0333
+   primed_a - rerot                     n=308  F1 +0.019 [-0.023, +0.060]  KL +0.3215 [+0.0150, +0.6282]  V dist -0.0053 [-0.0056, -0.0051]  [PRIMARY -> hypothesis supported: False]
+   primed_a - shared                    n=308  F1 +0.007 [-0.016, +0.031]  KL -0.1647 [-0.2543, -0.0759]  V dist +0.0002 [+0.0001, +0.0002]  [Holm p 1.000]
+   primed_b - shared                    n= 53  F1 -0.073 [-0.194, +0.040]  KL +0.3595 [-0.4282, +1.1385]  V dist -0.0039 [-0.0046, -0.0032]  [Holm p 1.000]
+   primed_c - shared                    n= 53  F1 -0.067 [-0.209, +0.068]  KL -0.4410 [-1.6502, +0.7510]  V dist -0.0123 [-0.0138, -0.0110]  [Holm p 1.000]
+   primed_c - primed_a                  n= 53  F1 -0.050 [-0.191, +0.080]  KL -0.2711 [-1.4600, +0.8901]  V dist -0.0125 [-0.0139, -0.0112]  [Holm p 1.000]
+   primed_a30 - primed_a                n= 53  F1 +0.019 [-0.038, +0.094]  KL +0.0303 [-0.0845, +0.1442]  V dist -0.0003 [-0.0003, -0.0002]  [Holm p 1.000]
+   primed_a300 - primed_a               n= 53  F1 -0.038 [-0.113, +0.038]  KL -0.0040 [-0.1785, +0.1913]  V dist +0.0001 [+0.0000, +0.0002]  [Holm p 1.000]
+   primed_a_blend15 - shared_blend15    n= 53  F1 +0.000 [-0.057, +0.057]  KL +0.0481 [-0.4016, +0.4091]  V dist +0.0011 [+0.0010, +0.0012]  [Holm p 1.000]
+   primed_a_blend15 - blend15           n= 53  F1 +0.005 [-0.071, +0.082]  KL -0.4244 [-0.9560, +0.0395]  V dist -0.0031 [-0.0036, -0.0027]  [Holm p 1.000]
+
+== H primed caches, A's items, 2wikimqa (primary subset, n=158) ==
+arm                  n     F1  flops  F1 - full                  F1 - rerot                 F1 - shared                     KL  same  V dist   upper
+full               158  0.385  1.000
+rerot              158  0.292  0.000  -0.093 [-0.172, -0.013]    n/a                        +0.020 [-0.043, +0.083]     3.3832  0.18  0.0461  0.0566
+shared             158  0.273  0.000  -0.113 [-0.186, -0.041]    -0.020 [-0.083, +0.043]    n/a                         4.0094  0.33  0.0402  0.0511
+blend15             26  0.318  0.174  -0.021 [-0.181, +0.138]    +0.043 [-0.129, +0.211]    +0.081 [-0.082, +0.250]     2.6468  0.31  0.0313  0.0414
+primed_a           158  0.272  0.000  -0.113 [-0.189, -0.039]    -0.021 [-0.083, +0.042]    -0.001 [-0.035, +0.032]     3.8071  0.32  0.0404  0.0513
+primed_a30          26  0.242  0.000  -0.096 [-0.256, +0.058]    -0.033 [-0.199, +0.135]    +0.005 [+0.000, +0.015]     4.7076  0.19  0.0425  0.0537
+primed_a300         26  0.203  0.000  -0.135 [-0.277, -0.010]    -0.071 [-0.256, +0.114]    -0.034 [-0.115, +0.015]     4.6032  0.27  0.0429  0.0547
+primed_a_blend15    26  0.321  0.174  -0.018 [-0.195, +0.154]    +0.046 [-0.115, +0.206]    +0.084 [-0.064, +0.237]     2.2217  0.23  0.0282  0.0384
+primed_b            26  0.244  0.000  -0.095 [-0.284, +0.096]    -0.031 [-0.231, +0.169]    +0.007 [-0.147, +0.161]     5.0144  0.23  0.0376  0.0495
+primed_c            26  0.252  0.000  -0.087 [-0.240, +0.067]    -0.023 [-0.224, +0.172]    +0.015 [-0.184, +0.205]     3.4517  0.38  0.0292  0.0396
+shared_blend15      26  0.359  0.174  +0.021 [-0.142, +0.181]    +0.085 [-0.094, +0.260]    +0.122 [-0.032, +0.283]     1.8627  0.35  0.0270  0.0370
+   primed_a - rerot                     n=158  F1 -0.021 [-0.083, +0.042]  KL +0.4240 [-0.0523, +0.8818]  V dist -0.0057 [-0.0061, -0.0054]  [PRIMARY -> hypothesis supported: False]
+   primed_a - shared                    n=158  F1 -0.001 [-0.035, +0.032]  KL -0.2023 [-0.3407, -0.0734]  V dist +0.0002 [+0.0002, +0.0003]  [Holm p 1.000]
+   primed_b - shared                    n= 26  F1 +0.007 [-0.147, +0.161]  KL -0.0356 [-1.3812, +1.2727]  V dist -0.0052 [-0.0061, -0.0044]  [Holm p 1.000]
+   primed_c - shared                    n= 26  F1 +0.015 [-0.184, +0.205]  KL -1.5983 [-3.4461, +0.1650]  V dist -0.0136 [-0.0162, -0.0116]  [Holm p 1.000]
+   primed_c - primed_a                  n= 26  F1 +0.010 [-0.192, +0.202]  KL -1.1839 [-3.0510, +0.5398]  V dist -0.0137 [-0.0162, -0.0117]  [Holm p 1.000]
+   primed_a30 - primed_a                n= 26  F1 +0.000 [-0.115, +0.115]  KL +0.0720 [-0.1361, +0.2662]  V dist -0.0003 [-0.0004, -0.0002]  [Holm p 1.000]
+   primed_a300 - primed_a               n= 26  F1 -0.038 [-0.192, +0.077]  KL -0.0324 [-0.3417, +0.3184]  V dist +0.0001 [-0.0000, +0.0002]  [Holm p 1.000]
+   primed_a_blend15 - shared_blend15    n= 26  F1 -0.038 [-0.115, +0.000]  KL +0.3590 [-0.0477, +0.8073]  V dist +0.0012 [+0.0010, +0.0013]  [Holm p 1.000]
+   primed_a_blend15 - blend15           n= 26  F1 +0.003 [-0.091, +0.088]  KL -0.4252 [-1.0866, +0.1911]  V dist -0.0032 [-0.0040, -0.0025]  [Holm p 1.000]
+
+== H primed caches, A's items, hotpotqa (primary subset, n=150) ==
+arm                  n     F1  flops  F1 - full                  F1 - rerot                 F1 - shared                     KL  same  V dist   upper
+full               150  0.508  1.000
+rerot              150  0.291  0.000  -0.216 [-0.292, -0.144]    n/a                        -0.044 [-0.102, +0.012]     2.9131  0.33  0.0393  0.0480
+shared             150  0.335  0.000  -0.172 [-0.243, -0.102]    +0.044 [-0.012, +0.102]    n/a                         3.2518  0.43  0.0342  0.0431
+blend15             27  0.369  0.174  -0.030 [-0.185, +0.119]    +0.143 [-0.015, +0.314]    -0.036 [-0.220, +0.154]     2.9452  0.56  0.0261  0.0343
+primed_a           150  0.351  0.000  -0.157 [-0.230, -0.084]    +0.060 [+0.009, +0.113]    +0.016 [-0.017, +0.049]     3.1266  0.43  0.0344  0.0431
+primed_a30          27  0.405  0.000  +0.006 [-0.173, +0.185]    +0.179 [+0.034, +0.330]    +0.000 [+0.000, +0.000]     3.0307  0.44  0.0352  0.0441
+primed_a300         27  0.331  0.000  -0.068 [-0.222, +0.074]    +0.105 [-0.044, +0.256]    -0.074 [-0.185, +0.000]     3.0639  0.48  0.0355  0.0449
+primed_a_blend15    27  0.377  0.174  -0.022 [-0.148, +0.104]    +0.150 [-0.002, +0.321]    -0.028 [-0.180, +0.126]     2.5215  0.59  0.0230  0.0310
+primed_b            27  0.254  0.000  -0.144 [-0.293, -0.019]    +0.028 [-0.113, +0.168]    -0.150 [-0.334, +0.022]     3.7149  0.37  0.0326  0.0429
+primed_c            27  0.259  0.000  -0.139 [-0.312, +0.027]    +0.033 [-0.081, +0.151]    -0.146 [-0.333, +0.042]     3.6484  0.33  0.0242  0.0328
+shared_blend15      27  0.340  0.174  -0.059 [-0.222, +0.089]    +0.113 [-0.026, +0.268]    -0.065 [-0.205, +0.062]     2.7728  0.56  0.0221  0.0298
+   primed_a - rerot                     n=150  F1 +0.060 [+0.009, +0.113]  KL +0.2135 [-0.1808, +0.5983]  V dist -0.0049 [-0.0052, -0.0047]  [PRIMARY -> hypothesis supported: True]
+   primed_a - shared                    n=150  F1 +0.016 [-0.017, +0.049]  KL -0.1252 [-0.2451, -0.0073]  V dist +0.0001 [+0.0001, +0.0002]  [Holm p 1.000]
+   primed_b - shared                    n= 27  F1 -0.150 [-0.334, +0.022]  KL +0.7400 [-0.1463, +1.6675]  V dist -0.0026 [-0.0034, -0.0018]  [Holm p 1.000]
+   primed_c - shared                    n= 27  F1 -0.146 [-0.333, +0.042]  KL +0.6734 [-0.7908, +2.2578]  V dist -0.0111 [-0.0126, -0.0097]  [Holm p 1.000]
+   primed_c - primed_a                  n= 27  F1 -0.108 [-0.294, +0.074]  KL +0.6078 [-0.8469, +2.1792]  V dist -0.0112 [-0.0127, -0.0098]  [Holm p 1.000]
+   primed_a30 - primed_a                n= 27  F1 +0.037 [+0.000, +0.111]  KL -0.0098 [-0.1167, +0.0951]  V dist -0.0002 [-0.0003, -0.0002]  [Holm p 1.000]
+   primed_a300 - primed_a               n= 27  F1 -0.037 [-0.111, +0.000]  KL +0.0234 [-0.1477, +0.2079]  V dist +0.0001 [+0.0000, +0.0002]  [Holm p 1.000]
+   primed_a_blend15 - shared_blend15    n= 27  F1 +0.037 [+0.000, +0.111]  KL -0.2513 [-0.9981, +0.2833]  V dist +0.0010 [+0.0009, +0.0011]  [Holm p 1.000]
+   primed_a_blend15 - blend15           n= 27  F1 +0.007 [-0.119, +0.133]  KL -0.4237 [-1.2639, +0.2501]  V dist -0.0031 [-0.0035, -0.0027]  [Holm p 1.000]
+
+== H primed caches, B2 (TREC few-shot), pooled over orderings: accuracy | arm - shared | V dist ==
+   k16_blend15              0.489  -0.294 [-0.406, -0.189]    0.2284
+   k16_full                 0.850  +0.067 [+0.006, +0.139]    -0.0000
+   k16_primed_a             0.811  +0.028 [-0.017, +0.083]    0.1704
+   k16_primed_a30           0.794  +0.011 [-0.028, +0.061]    0.1679
+   k16_primed_a300          0.828  +0.044 [+0.000, +0.100]    0.1757
+   k16_primed_a_blend15     0.833  +0.050 [+0.000, +0.106]    0.1389
+   k16_primed_b             0.850  +0.067 [+0.006, +0.133]    0.1024
+   k16_primed_c             0.839  +0.056 [-0.011, +0.122]    0.0936
+   k16_rerot                0.422  -0.361 [-0.478, -0.250]    0.3053
+   k16_shared               0.783                             0.1648
+   k16_shared_blend15       0.772  -0.011 [-0.056, +0.033]    0.1321
+   k32_blend15              0.350  -0.411 [-0.533, -0.294]    0.2463
+   k32_full                 0.850  +0.089 [-0.011, +0.194]    -0.0000
+   k32_primed_a             0.794  +0.033 [-0.039, +0.111]    0.1974
+   k32_primed_a30           0.772  +0.011 [-0.050, +0.072]    0.1962
+   k32_primed_a300          0.856  +0.094 [+0.028, +0.172]    0.2010
+   k32_primed_a_blend15     0.789  +0.028 [-0.056, +0.117]    0.1625
+   k32_primed_b             0.806  +0.044 [-0.050, +0.139]    0.1286
+   k32_primed_c             0.717  -0.044 [-0.144, +0.061]    0.1207
+   k32_rerot                0.300  -0.461 [-0.578, -0.344]    0.3228
+   k32_shared               0.761                             0.1952
+   k32_shared_blend15       0.706  -0.056 [-0.111, -0.006]    0.1620
+   primed_b - shared                    pooled over k +0.056 [-0.014, +0.133]  k16 +0.067 [+0.006, +0.133]  k32 +0.044 [-0.050, +0.139]  [PRIMARY -> hypothesis supported: False]
+   primed_a - shared                    pooled over k +0.031 [-0.022, +0.092]  k16 +0.028 [-0.017, +0.083]  k32 +0.033 [-0.039, +0.111]  [secondary]
+   primed_a30 - shared                  pooled over k +0.011 [-0.036, +0.064]  k16 +0.011 [-0.028, +0.061]  k32 +0.011 [-0.050, +0.072]  [secondary]
+   primed_a300 - shared                 pooled over k +0.069 [+0.014, +0.131]  k16 +0.044 [+0.000, +0.100]  k32 +0.094 [+0.028, +0.172]  [secondary]
+   primed_c - shared                    pooled over k +0.006 [-0.069, +0.089]  k16 +0.056 [-0.011, +0.122]  k32 -0.044 [-0.144, +0.061]  [secondary]
+   primed_a_blend15 - shared_blend15    pooled over k +0.072 [+0.017, +0.133]  k16 +0.061 [+0.011, +0.122]  k32 +0.083 [+0.000, +0.167]  [secondary]
+   primed_c - primed_b                  pooled over k -0.050 [-0.078, -0.022]  k16 -0.011 [-0.033, +0.011]  k32 -0.089 [-0.139, -0.039]  [secondary]
+[main] answers with non-finite logits at any step (fp16 overflow): 0

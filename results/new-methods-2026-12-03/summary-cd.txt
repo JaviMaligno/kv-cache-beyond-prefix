@@ -1,0 +1,311 @@
+[main] workers exited with [0, 0] after 80.3 min
+
+== C1 2wikimqa (primary subset, n=89): arm vs full, same item ==
+arm               F1    rec  flops  F1 - full [95% CI]           in +-0.03 same text       KL tf_lp - full   V dist
+full           0.372  1.000  1.000                                                                                 
+stale          0.366  0.006  0.006  -0.006 [-0.017, +0.000]           True     0.989   0.0040       -0.001   0.0001
+stale_blend5   0.372  0.056  0.082  +0.000 [+0.000, +0.000]           True     1.000   0.0030       +0.000   0.0001
+rerot          0.295  0.006  0.006  -0.077 [-0.192, +0.039]          False     0.157   3.6937       -1.859   0.0483
+old            0.355  0.000  0.000  -0.017 [-0.045, +0.000]          False     0.955   0.0043       -0.002   0.0001
+  stale - rerot: F1 +0.071 [-0.044, +0.185]
+  stale KL, header shift0: 0.0035 [0.0011, 0.0067] (n=50)
+  stale KL, header shifted: 0.0047 [0.0020, 0.0080] (n=39)
+
+== C1 hotpotqa (primary subset, n=80): arm vs full, same item ==
+arm               F1    rec  flops  F1 - full [95% CI]           in +-0.03 same text       KL tf_lp - full   V dist
+full           0.539  1.000  1.000                                                                                 
+stale          0.543  0.005  0.005  +0.004 [+0.000, +0.013]           True     0.988   0.0035       -0.001   0.0001
+stale_blend5   0.543  0.055  0.081  +0.004 [+0.000, +0.013]           True     0.988   0.0032       -0.001   0.0001
+rerot          0.261  0.005  0.005  -0.278 [-0.391, -0.166]          False     0.250   3.0668       -1.425   0.0409
+old            0.543  0.000  0.000  +0.004 [+0.000, +0.013]           True     0.988   0.0038       -0.000   0.0001
+  stale - rerot: F1 +0.282 [+0.170, +0.395]
+  stale KL, header shift0: 0.0021 [0.0004, 0.0049] (n=51)
+  stale KL, header shifted: 0.0059 [0.0014, 0.0134] (n=29)
+
+== C1 pooled (primary subset, n=169): arm vs full, same item ==
+arm               F1    rec  flops  F1 - full [95% CI]           in +-0.03 same text       KL tf_lp - full   V dist
+full           0.451  1.000  1.000                                                                                 
+stale          0.450  0.005  0.005  -0.001 [-0.009, +0.006]           True     0.988   0.0037       -0.001   0.0001
+stale_blend5   0.453  0.055  0.082  +0.002 [+0.000, +0.006]           True     0.994   0.0031       -0.001   0.0001
+rerot          0.279  0.005  0.005  -0.172 [-0.254, -0.090]          False     0.201   3.3969       -1.654   0.0448
+old            0.444  0.000  0.000  -0.007 [-0.023, +0.004]           True     0.970   0.0041       -0.001   0.0001
+  stale - rerot: F1 +0.171 [+0.089, +0.253]
+  stale KL, header shift0: 0.0028 [0.0011, 0.0049] (n=101)
+  stale KL, header shifted: 0.0052 [0.0024, 0.0089] (n=68)
+  per-layer V cosine distance of reused passages to the true ones (pooled): layer stale | rerot
+     0  -0.00000 | 0.00000
+     1  0.00000 | 0.00331
+     2  0.00000 | 0.00951
+     3  0.00000 | 0.01100
+     4  0.00001 | 0.01169
+     5  0.00002 | 0.03558
+     6  0.00007 | 0.02380
+     7  0.00013 | 0.03523
+     8  0.00002 | 0.01766
+     9  0.00002 | 0.02157
+    10  0.00003 | 0.02458
+    11  0.00004 | 0.03186
+    12  0.00002 | 0.02492
+    13  0.00002 | 0.02367
+    14  0.00007 | 0.02593
+    15  0.00005 | 0.03174
+    16  0.00009 | 0.03423
+    17  0.00007 | 0.06090
+    18  0.00022 | 0.05560
+    19  0.00012 | 0.07719
+    20  0.00020 | 0.11768
+    21  0.00016 | 0.10027
+    22  0.00019 | 0.08749
+    23  0.00023 | 0.09692
+    24  0.00022 | 0.07132
+    25  0.00017 | 0.05324
+    26  0.00025 | 0.09875
+    27  0.00012 | 0.07669
+    28  0.00017 | 0.06016
+    29  0.00011 | 0.06033
+    30  0.00008 | 0.03871
+    31  0.00010 | 0.05509
+    32  0.00009 | 0.02260
+    33  0.00013 | 0.02601
+    34  0.00027 | 0.04953
+    35  0.00025 | 0.03887
+
+== C2 code (n=67): answer contains the NEW / OLD header value ==
+  full          new=67 old=0 both=0 neither=0 | new 1.000 [0.946, 1.000] (67/67) | KL 0.0000 same text 1.000
+  stale         new=67 old=0 both=0 neither=0 | new 1.000 [0.946, 1.000] (67/67) | KL 0.0000 same text 1.000
+  stale_blend5  new=67 old=0 both=0 neither=0 | new 1.000 [0.946, 1.000] (67/67) | KL 0.0000 same text 1.000
+  old           new=0 old=67 both=0 neither=0 | new 0.000 [0.000, 0.054] (0/67) | KL 21.2444 same text 0.000
+  stale [strict] | full answered new (n=67): new 1.000 [0.946, 1.000] (67/67); LEAK (old or both) 0.000 [0.000, 0.054] (0/67); neither 0.000 [0.000, 0.054] (0/67); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale [lenient (any name token)] | full answered new (n=67): new 1.000 [0.946, 1.000] (67/67); LEAK (old or both) 0.000 [0.000, 0.054] (0/67); neither 0.000 [0.000, 0.054] (0/67); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 [strict] | full answered new (n=67): new 1.000 [0.946, 1.000] (67/67); LEAK (old or both) 0.000 [0.000, 0.054] (0/67); neither 0.000 [0.000, 0.054] (0/67); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 [lenient (any name token)] | full answered new (n=67): new 1.000 [0.946, 1.000] (67/67); LEAK (old or both) 0.000 [0.000, 0.054] (0/67); neither 0.000 [0.000, 0.054] (0/67); McNemar p 1.000 (only arm new 0, only full new 0)
+
+== C2 date (n=66): answer contains the NEW / OLD header value ==
+  full          new=65 old=0 both=0 neither=1 | new 0.985 [0.919, 0.997] (65/66) | KL 0.0000 same text 1.000
+  stale         new=65 old=0 both=0 neither=1 | new 0.985 [0.919, 0.997] (65/66) | KL 0.0005 same text 1.000
+  stale_blend5  new=65 old=0 both=0 neither=1 | new 0.985 [0.919, 0.997] (65/66) | KL 0.0005 same text 1.000
+  old           new=0 old=66 both=0 neither=0 | new 0.000 [0.000, 0.055] (0/66) | KL 14.0714 same text 0.000
+  stale [strict] | full answered new (n=65): new 1.000 [0.944, 1.000] (65/65); LEAK (old or both) 0.000 [0.000, 0.056] (0/65); neither 0.000 [0.000, 0.056] (0/65); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale [lenient (any name token)] | full answered new (n=65): new 1.000 [0.944, 1.000] (65/65); LEAK (old or both) 0.000 [0.000, 0.056] (0/65); neither 0.000 [0.000, 0.056] (0/65); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 [strict] | full answered new (n=65): new 1.000 [0.944, 1.000] (65/65); LEAK (old or both) 0.000 [0.000, 0.056] (0/65); neither 0.000 [0.000, 0.056] (0/65); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 [lenient (any name token)] | full answered new (n=65): new 1.000 [0.944, 1.000] (65/65); LEAK (old or both) 0.000 [0.000, 0.056] (0/65); neither 0.000 [0.000, 0.056] (0/65); McNemar p 1.000 (only arm new 0, only full new 0)
+
+== C2 name (n=67): answer contains the NEW / OLD header value ==
+  full          new=67 old=0 both=0 neither=0 | new 1.000 [0.946, 1.000] (67/67) | KL 0.0000 same text 1.000
+  stale         new=67 old=0 both=0 neither=0 | new 1.000 [0.946, 1.000] (67/67) | KL 0.0000 same text 1.000
+  stale_blend5  new=67 old=0 both=0 neither=0 | new 1.000 [0.946, 1.000] (67/67) | KL 0.0000 same text 1.000
+  old           new=0 old=67 both=0 neither=0 | new 0.000 [0.000, 0.054] (0/67) | KL 30.2381 same text 0.000
+  stale [strict] | full answered new (n=67): new 1.000 [0.946, 1.000] (67/67); LEAK (old or both) 0.000 [0.000, 0.054] (0/67); neither 0.000 [0.000, 0.054] (0/67); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale [lenient (any name token)] | full answered new (n=67): new 1.000 [0.946, 1.000] (67/67); LEAK (old or both) 0.000 [0.000, 0.054] (0/67); neither 0.000 [0.000, 0.054] (0/67); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 [strict] | full answered new (n=67): new 1.000 [0.946, 1.000] (67/67); LEAK (old or both) 0.000 [0.000, 0.054] (0/67); neither 0.000 [0.000, 0.054] (0/67); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 [lenient (any name token)] | full answered new (n=67): new 1.000 [0.946, 1.000] (67/67); LEAK (old or both) 0.000 [0.000, 0.054] (0/67); neither 0.000 [0.000, 0.054] (0/67); McNemar p 1.000 (only arm new 0, only full new 0)
+
+== C2 pooled (n=200): answer contains the NEW / OLD header value ==
+  full          new=199 old=0 both=0 neither=1 | new 0.995 [0.972, 0.999] (199/200) | KL 0.0000 same text 1.000
+  stale         new=199 old=0 both=0 neither=1 | new 0.995 [0.972, 0.999] (199/200) | KL 0.0002 same text 1.000
+  stale_blend5  new=199 old=0 both=0 neither=1 | new 0.995 [0.972, 0.999] (199/200) | KL 0.0002 same text 1.000
+  old           new=0 old=200 both=0 neither=0 | new 0.000 [0.000, 0.019] (0/200) | KL 21.8902 same text 0.000
+  stale [strict] | full answered new (n=199): new 1.000 [0.981, 1.000] (199/199); LEAK (old or both) 0.000 [0.000, 0.019] (0/199); neither 0.000 [0.000, 0.019] (0/199); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale [lenient (any name token)] | full answered new (n=199): new 1.000 [0.981, 1.000] (199/199); LEAK (old or both) 0.000 [0.000, 0.019] (0/199); neither 0.000 [0.000, 0.019] (0/199); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 [strict] | full answered new (n=199): new 1.000 [0.981, 1.000] (199/199); LEAK (old or both) 0.000 [0.000, 0.019] (0/199); neither 0.000 [0.000, 0.019] (0/199); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 [lenient (any name token)] | full answered new (n=199): new 1.000 [0.981, 1.000] (199/199); LEAK (old or both) 0.000 [0.000, 0.019] (0/199); neither 0.000 [0.000, 0.019] (0/199); McNemar p 1.000 (only arm new 0, only full new 0)
+
+== C3 case (n=60): answer follows the NEW / OLD format instruction ==
+  full          new=56 old=0 both=0 neither=4 | new 0.933 [0.841, 0.974] (56/60) | KL 0.0000 same text 1.000
+                format classes: {'lower': 29, 'neither': 4, 'upper': 27}
+  stale         new=56 old=0 both=0 neither=4 | new 0.933 [0.841, 0.974] (56/60) | KL 0.0052 same text 0.933
+                format classes: {'lower': 29, 'neither': 4, 'upper': 27}
+  stale_blend5  new=55 old=0 both=0 neither=5 | new 0.917 [0.819, 0.964] (55/60) | KL 0.0041 same text 0.933
+                format classes: {'lower': 28, 'neither': 5, 'upper': 27}
+  default       new=1 old=0 both=0 neither=59 | new 0.017 [0.003, 0.089] (1/60) | KL 17.0207 same text 0.000
+                format classes: {'lower': 1, 'neither': 59}
+  old           new=0 old=54 both=0 neither=6 | new 0.000 [0.000, 0.060] (0/60) | KL 14.2051 same text 0.017
+                format classes: {'lower': 27, 'neither': 6, 'upper': 27}
+  stale [strict] | full answered new (n=56): new 1.000 [0.936, 1.000] (56/56); LEAK (old or both) 0.000 [0.000, 0.064] (0/56); neither 0.000 [0.000, 0.064] (0/56); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale | full = new AND the neutral-header answer is not in the old class (default is old-class in 0 of 60): new 1.000 [0.936, 1.000] (56/56); LEAK 0.000 [0.000, 0.064] (0/56)
+  stale_blend5 [strict] | full answered new (n=56): new 0.982 [0.906, 0.997] (55/56); LEAK (old or both) 0.000 [0.000, 0.064] (0/56); neither 0.018 [0.003, 0.094] (1/56); McNemar p 1.000 (only arm new 0, only full new 1)
+  stale_blend5 | full = new AND the neutral-header answer is not in the old class (default is old-class in 0 of 60): new 0.982 [0.906, 0.997] (55/56); LEAK 0.000 [0.000, 0.064] (0/56)
+
+== C3 case: lower -> upper (n=30): answer follows the NEW / OLD format instruction ==
+  full          new=27 old=0 both=0 neither=3 | new 0.900 [0.744, 0.965] (27/30) | KL 0.0000 same text 1.000
+                format classes: {'neither': 3, 'upper': 27}
+  stale         new=27 old=0 both=0 neither=3 | new 0.900 [0.744, 0.965] (27/30) | KL 0.0074 same text 0.867
+                format classes: {'neither': 3, 'upper': 27}
+  stale_blend5  new=27 old=0 both=0 neither=3 | new 0.900 [0.744, 0.965] (27/30) | KL 0.0063 same text 0.900
+                format classes: {'neither': 3, 'upper': 27}
+  default       new=0 old=0 both=0 neither=30 | new 0.000 [0.000, 0.114] (0/30) | KL 16.8002 same text 0.000
+                format classes: {'neither': 30}
+  old           new=0 old=27 both=0 neither=3 | new 0.000 [0.000, 0.114] (0/30) | KL 16.8022 same text 0.033
+                format classes: {'lower': 27, 'neither': 3}
+  stale [strict] | full answered new (n=27): new 1.000 [0.875, 1.000] (27/27); LEAK (old or both) 0.000 [0.000, 0.125] (0/27); neither 0.000 [0.000, 0.125] (0/27); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale | full = new AND the neutral-header answer is not in the old class (default is old-class in 0 of 30): new 1.000 [0.875, 1.000] (27/27); LEAK 0.000 [0.000, 0.125] (0/27)
+  stale_blend5 [strict] | full answered new (n=27): new 1.000 [0.875, 1.000] (27/27); LEAK (old or both) 0.000 [0.000, 0.125] (0/27); neither 0.000 [0.000, 0.125] (0/27); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 | full = new AND the neutral-header answer is not in the old class (default is old-class in 0 of 30): new 1.000 [0.875, 1.000] (27/27); LEAK 0.000 [0.000, 0.125] (0/27)
+
+== C3 case: upper -> lower (n=30): answer follows the NEW / OLD format instruction ==
+  full          new=29 old=0 both=0 neither=1 | new 0.967 [0.833, 0.994] (29/30) | KL 0.0000 same text 1.000
+                format classes: {'lower': 29, 'neither': 1}
+  stale         new=29 old=0 both=0 neither=1 | new 0.967 [0.833, 0.994] (29/30) | KL 0.0031 same text 1.000
+                format classes: {'lower': 29, 'neither': 1}
+  stale_blend5  new=28 old=0 both=0 neither=2 | new 0.933 [0.787, 0.982] (28/30) | KL 0.0019 same text 0.967
+                format classes: {'lower': 28, 'neither': 2}
+  default       new=1 old=0 both=0 neither=29 | new 0.033 [0.006, 0.167] (1/30) | KL 17.2412 same text 0.000
+                format classes: {'lower': 1, 'neither': 29}
+  old           new=0 old=27 both=0 neither=3 | new 0.000 [0.000, 0.114] (0/30) | KL 11.6079 same text 0.000
+                format classes: {'neither': 3, 'upper': 27}
+  stale [strict] | full answered new (n=29): new 1.000 [0.883, 1.000] (29/29); LEAK (old or both) 0.000 [0.000, 0.117] (0/29); neither 0.000 [0.000, 0.117] (0/29); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale | full = new AND the neutral-header answer is not in the old class (default is old-class in 0 of 30): new 1.000 [0.883, 1.000] (29/29); LEAK 0.000 [0.000, 0.117] (0/29)
+  stale_blend5 [strict] | full answered new (n=29): new 0.966 [0.828, 0.994] (28/29); LEAK (old or both) 0.000 [0.000, 0.117] (0/29); neither 0.034 [0.006, 0.172] (1/29); McNemar p 1.000 (only arm new 0, only full new 1)
+  stale_blend5 | full = new AND the neutral-header answer is not in the old class (default is old-class in 0 of 30): new 0.966 [0.828, 0.994] (28/29); LEAK 0.000 [0.000, 0.117] (0/29)
+
+== C3 length (n=40): answer follows the NEW / OLD format instruction ==
+  full          new=38 old=0 both=0 neither=2 | new 0.950 [0.835, 0.986] (38/40) | KL 0.0000 same text 1.000
+                format classes: {'neither': 2, 'sentence': 18, 'short': 20}
+  stale         new=38 old=0 both=0 neither=2 | new 0.950 [0.835, 0.986] (38/40) | KL 0.0171 same text 0.725
+                format classes: {'neither': 2, 'sentence': 18, 'short': 20}
+  stale_blend5  new=38 old=0 both=0 neither=2 | new 0.950 [0.835, 0.986] (38/40) | KL 0.0124 same text 0.800
+                format classes: {'neither': 2, 'sentence': 18, 'short': 20}
+  default       new=11 old=7 both=0 neither=22 | new 0.275 [0.161, 0.428] (11/40) | KL 5.9762 same text 0.075
+                format classes: {'neither': 22, 'sentence': 16, 'short': 2}
+  old           new=0 old=34 both=0 neither=6 | new 0.000 [0.000, 0.088] (0/40) | KL 10.1469 same text 0.000
+                format classes: {'neither': 6, 'sentence': 14, 'short': 20}
+  stale [strict] | full answered new (n=38): new 1.000 [0.908, 1.000] (38/38); LEAK (old or both) 0.000 [0.000, 0.092] (0/38); neither 0.000 [0.000, 0.092] (0/38); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale | full = new AND the neutral-header answer is not in the old class (default is old-class in 7 of 40): new 1.000 [0.890, 1.000] (31/31); LEAK 0.000 [0.000, 0.110] (0/31)
+  stale_blend5 [strict] | full answered new (n=38): new 1.000 [0.908, 1.000] (38/38); LEAK (old or both) 0.000 [0.000, 0.092] (0/38); neither 0.000 [0.000, 0.092] (0/38); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 | full = new AND the neutral-header answer is not in the old class (default is old-class in 7 of 40): new 1.000 [0.890, 1.000] (31/31); LEAK 0.000 [0.000, 0.110] (0/31)
+
+== C3 length: sentence -> short (n=20): answer follows the NEW / OLD format instruction ==
+  full          new=20 old=0 both=0 neither=0 | new 1.000 [0.839, 1.000] (20/20) | KL 0.0000 same text 1.000
+                format classes: {'short': 20}
+  stale         new=20 old=0 both=0 neither=0 | new 1.000 [0.839, 1.000] (20/20) | KL 0.0245 same text 0.850
+                format classes: {'short': 20}
+  stale_blend5  new=20 old=0 both=0 neither=0 | new 1.000 [0.839, 1.000] (20/20) | KL 0.0183 same text 0.900
+                format classes: {'short': 20}
+  default       new=2 old=7 both=0 neither=11 | new 0.100 [0.028, 0.301] (2/20) | KL 9.5717 same text 0.000
+                format classes: {'neither': 11, 'sentence': 7, 'short': 2}
+  old           new=0 old=14 both=0 neither=6 | new 0.000 [0.000, 0.161] (0/20) | KL 9.0444 same text 0.000
+                format classes: {'neither': 6, 'sentence': 14}
+  stale [strict] | full answered new (n=20): new 1.000 [0.839, 1.000] (20/20); LEAK (old or both) 0.000 [0.000, 0.161] (0/20); neither 0.000 [0.000, 0.161] (0/20); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale | full = new AND the neutral-header answer is not in the old class (default is old-class in 7 of 20): new 1.000 [0.772, 1.000] (13/13); LEAK 0.000 [0.000, 0.228] (0/13)
+  stale_blend5 [strict] | full answered new (n=20): new 1.000 [0.839, 1.000] (20/20); LEAK (old or both) 0.000 [0.000, 0.161] (0/20); neither 0.000 [0.000, 0.161] (0/20); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 | full = new AND the neutral-header answer is not in the old class (default is old-class in 7 of 20): new 1.000 [0.772, 1.000] (13/13); LEAK 0.000 [0.000, 0.228] (0/13)
+
+== C3 length: short -> sentence (n=20): answer follows the NEW / OLD format instruction ==
+  full          new=18 old=0 both=0 neither=2 | new 0.900 [0.699, 0.972] (18/20) | KL 0.0000 same text 1.000
+                format classes: {'neither': 2, 'sentence': 18}
+  stale         new=18 old=0 both=0 neither=2 | new 0.900 [0.699, 0.972] (18/20) | KL 0.0097 same text 0.600
+                format classes: {'neither': 2, 'sentence': 18}
+  stale_blend5  new=18 old=0 both=0 neither=2 | new 0.900 [0.699, 0.972] (18/20) | KL 0.0065 same text 0.700
+                format classes: {'neither': 2, 'sentence': 18}
+  default       new=9 old=0 both=0 neither=11 | new 0.450 [0.258, 0.658] (9/20) | KL 2.3806 same text 0.150
+                format classes: {'neither': 11, 'sentence': 9}
+  old           new=0 old=20 both=0 neither=0 | new 0.000 [0.000, 0.161] (0/20) | KL 11.2493 same text 0.000
+                format classes: {'short': 20}
+  stale [strict] | full answered new (n=18): new 1.000 [0.824, 1.000] (18/18); LEAK (old or both) 0.000 [0.000, 0.176] (0/18); neither 0.000 [0.000, 0.176] (0/18); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale | full = new AND the neutral-header answer is not in the old class (default is old-class in 0 of 20): new 1.000 [0.824, 1.000] (18/18); LEAK 0.000 [0.000, 0.176] (0/18)
+  stale_blend5 [strict] | full answered new (n=18): new 1.000 [0.824, 1.000] (18/18); LEAK (old or both) 0.000 [0.000, 0.176] (0/18); neither 0.000 [0.000, 0.176] (0/18); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale_blend5 | full = new AND the neutral-header answer is not in the old class (default is old-class in 0 of 20): new 1.000 [0.824, 1.000] (18/18); LEAK 0.000 [0.000, 0.176] (0/18)
+
+== C3 pooled (n=100): answer follows the NEW / OLD format instruction ==
+  full          new=94 old=0 both=0 neither=6 | new 0.940 [0.875, 0.972] (94/100) | KL 0.0000 same text 1.000
+                format classes: {'lower': 29, 'neither': 6, 'sentence': 18, 'short': 20, 'upper': 27}
+  stale         new=94 old=0 both=0 neither=6 | new 0.940 [0.875, 0.972] (94/100) | KL 0.0100 same text 0.850
+                format classes: {'lower': 29, 'neither': 6, 'sentence': 18, 'short': 20, 'upper': 27}
+  stale_blend5  new=93 old=0 both=0 neither=7 | new 0.930 [0.863, 0.966] (93/100) | KL 0.0074 same text 0.880
+                format classes: {'lower': 28, 'neither': 7, 'sentence': 18, 'short': 20, 'upper': 27}
+  default       new=12 old=7 both=0 neither=81 | new 0.120 [0.070, 0.198] (12/100) | KL 12.6029 same text 0.030
+                format classes: {'lower': 1, 'neither': 81, 'sentence': 16, 'short': 2}
+  old           new=0 old=88 both=0 neither=12 | new 0.000 [0.000, 0.037] (0/100) | KL 12.5818 same text 0.010
+                format classes: {'lower': 27, 'neither': 12, 'sentence': 14, 'short': 20, 'upper': 27}
+  stale [strict] | full answered new (n=94): new 1.000 [0.961, 1.000] (94/94); LEAK (old or both) 0.000 [0.000, 0.039] (0/94); neither 0.000 [0.000, 0.039] (0/94); McNemar p 1.000 (only arm new 0, only full new 0)
+  stale | full = new AND the neutral-header answer is not in the old class (default is old-class in 7 of 100): new 1.000 [0.958, 1.000] (87/87); LEAK 0.000 [0.000, 0.042] (0/87)
+  stale_blend5 [strict] | full answered new (n=94): new 0.989 [0.942, 0.998] (93/94); LEAK (old or both) 0.000 [0.000, 0.039] (0/94); neither 0.011 [0.002, 0.058] (1/94); McNemar p 1.000 (only arm new 0, only full new 1)
+  stale_blend5 | full = new AND the neutral-header answer is not in the old class (default is old-class in 7 of 100): new 0.989 [0.938, 0.998] (86/87); LEAK 0.000 [0.000, 0.042] (0/87)
+
+== D on A's items, 2wikimqa (primary subset, n=89) ==
+arm           F1   rec flops  F1 - full [95% CI]            p_holm  F1 - rerot [95% CI]           KL(full||arm)            recovery F1
+full            0.411  1.00  1.00                                   nan                                       0.0000                       
+rerot           0.295  0.00  0.00  -0.116 [-0.228, -0.005]        0.224                                       3.5825                       
+shared          0.269  0.00  0.00  -0.142 [-0.239, -0.045]        0.053  -0.026 [-0.115, +0.064]              4.0155    -0.23 [-3.40, 0.67]
+blend15         0.356  0.15  0.17  -0.055 [-0.129, +0.017]        0.808  +0.061 [-0.045, +0.165]              2.0619     0.52 [-1.08, 1.45]
+shared_blend15  0.397  0.15  0.17  -0.014 [-0.093, +0.063]        0.932  +0.102 [+0.008, +0.197]              1.7884      0.88 [0.02, 2.56]
+split6          0.402  1.00  0.83  -0.009 [-0.078, +0.061]        0.932  +0.107 [-0.004, +0.219]              1.0322     0.92 [-0.17, 2.16]
+split12         0.368  1.00  0.67  -0.042 [-0.113, +0.027]        0.932  +0.074 [-0.025, +0.173]              1.7465     0.63 [-0.55, 1.64]
+split18         0.286  1.00  0.50  -0.125 [-0.210, -0.044]        0.097  -0.009 [-0.107, +0.091]              3.2523    -0.07 [-3.48, 0.74]
+split24         0.257  1.00  0.33  -0.154 [-0.252, -0.056]        0.043  -0.037 [-0.123, +0.048]              3.9542    -0.32 [-3.70, 0.51]
+split30         0.257  1.00  0.17  -0.154 [-0.255, -0.050]        0.047  -0.037 [-0.129, +0.053]              4.0555    -0.32 [-3.92, 0.62]
+split12b15      0.361  0.15  0.12  -0.049 [-0.130, +0.030]        0.808  +0.067 [-0.031, +0.163]              2.6714     0.57 [-0.83, 1.68]
+
+== D on A's items, hotpotqa (primary subset, n=80) ==
+arm           F1   rec flops  F1 - full [95% CI]            p_holm  F1 - rerot [95% CI]           KL(full||arm)            recovery F1
+full            0.519  1.00  1.00                                   nan                                       0.0000                       
+rerot           0.269  0.00  0.00  -0.250 [-0.359, -0.143]        0.003                                       3.1329                       
+shared          0.326  0.00  0.00  -0.192 [-0.302, -0.083]        0.053  +0.058 [-0.026, +0.142]              3.1472     0.23 [-0.13, 0.56]
+blend15         0.397  0.15  0.17  -0.122 [-0.204, -0.040]        0.198  +0.128 [+0.027, +0.231]              1.9450      0.51 [0.16, 0.81]
+shared_blend15  0.433  0.15  0.17  -0.086 [-0.163, -0.012]        0.459  +0.164 [+0.057, +0.273]              1.5280      0.66 [0.31, 0.95]
+split6          0.465  1.00  0.83  -0.054 [-0.122, +0.013]        0.932  +0.197 [+0.091, +0.304]              1.3178      0.79 [0.51, 1.06]
+split12         0.384  1.00  0.67  -0.135 [-0.211, -0.064]        0.117  +0.115 [+0.020, +0.212]              1.6503      0.46 [0.11, 0.72]
+split18         0.412  1.00  0.50  -0.106 [-0.184, -0.034]        0.231  +0.144 [+0.047, +0.242]              2.5740      0.58 [0.27, 0.84]
+split24         0.326  1.00  0.33  -0.192 [-0.299, -0.089]        0.053  +0.058 [-0.029, +0.145]              3.0735     0.23 [-0.15, 0.55]
+split30         0.318  1.00  0.17  -0.201 [-0.305, -0.099]        0.043  +0.049 [-0.040, +0.140]              3.1373     0.20 [-0.22, 0.51]
+split12b15      0.358  0.15  0.12  -0.161 [-0.254, -0.070]        0.043  +0.089 [-0.009, +0.186]              1.8693     0.36 [-0.05, 0.67]
+
+== D cost-quality curve (primary subset, both datasets pooled) ==
+arm           flops  t_rel     F1       KL tf_lp-full   same   V dist
+full          1.000   1.00  0.462   0.0000     +0.000  1.000   0.0000
+rerot         0.000   0.11  0.282   3.3696     -1.418  0.237   0.0426
+shared        0.000   0.10  0.296   3.6044     -1.446  0.361   0.0371
+blend15       0.174   0.27  0.375   2.0066     -0.798  0.527   0.0270
+shared_blend15  0.174   0.27  0.414   1.6652     -0.712  0.550   0.0229
+split6        0.833   0.88  0.432   1.1674     -0.345  0.657   0.0132
+split12       0.667   0.72  0.376   1.7010     -0.612  0.550   0.0196
+split18       0.500   0.56  0.346   2.9312     -1.079  0.479   0.0303
+split24       0.333   0.41  0.290   3.5373     -1.440  0.367   0.0371
+split30       0.167   0.25  0.286   3.6208     -1.446  0.361   0.0372
+split12b15    0.124   0.22  0.360   2.2917     -0.828  0.456   0.0298
+  paired contrasts (primary subset, pooled). PRIMARY = layers dial vs tokens dial on the same base at equal cost; the rest are secondary, Holm-corrected among themselves:
+  PRIMARY   split30 - shared_blend15     flops 0.17 vs 0.17  F1 -0.128 [-0.197, -0.060] p 0.006 (uncorrected)  tf_lp -0.734 [-1.055, -0.417]
+  secondary split6 - shared              flops 0.83 vs 0.00  F1 +0.136 [+0.061, +0.210] p_holm 0.018  tf_lp +1.101 [+0.769, +1.452]
+  secondary split12 - shared             flops 0.67 vs 0.00  F1 +0.080 [+0.014, +0.149] p_holm 0.313  tf_lp +0.834 [+0.529, +1.161]
+  secondary split18 - shared             flops 0.50 vs 0.00  F1 +0.050 [-0.014, +0.115] p_holm 1.000  tf_lp +0.367 [+0.095, +0.654]
+  secondary split24 - shared             flops 0.33 vs 0.00  F1 -0.006 [-0.030, +0.016] p_holm 1.000  tf_lp +0.006 [-0.035, +0.043]
+  secondary split30 - shared             flops 0.17 vs 0.00  F1 -0.010 [-0.035, +0.014] p_holm 1.000  tf_lp +0.000 [-0.015, +0.017]
+  secondary split12b15 - shared          flops 0.12 vs 0.00  F1 +0.064 [-0.002, +0.131] p_holm 0.426  tf_lp +0.618 [+0.337, +0.913]
+  secondary shared_blend15 - shared      flops 0.17 vs 0.00  F1 +0.118 [+0.052, +0.186] p_holm 0.120  tf_lp +0.734 [+0.418, +1.052]
+  secondary split30 - blend15            flops 0.17 vs 0.17  F1 -0.089 [-0.165, -0.013] p_holm 0.531  tf_lp -0.647 [-0.960, -0.341]
+  secondary shared_blend15 - blend15     flops 0.17 vs 0.17  F1 +0.039 [-0.008, +0.086] p_holm 1.000  tf_lp +0.086 [-0.054, +0.224]
+  secondary split12b15 - shared_blend15  flops 0.12 vs 0.17  F1 -0.054 [-0.112, +0.002] p_holm 0.778  tf_lp -0.116 [-0.318, +0.093]
+  secondary split12b15 - split12         flops 0.12 vs 0.67  F1 -0.016 [-0.066, +0.035] p_holm 1.000  tf_lp -0.216 [-0.435, -0.004]
+
+== D on B2: pooled over orderings (cluster bootstrap over items) ==
+  k16_full         acc 0.833 well-formed 1.00 flops 1.00  vs shared +0.060 [-0.003, +0.127]
+  k16_shared       acc 0.773 well-formed 0.89 flops 0.00  vs full -0.060 [-0.127, +0.003]
+  k16_shared_blend15 acc 0.753 well-formed 0.91 flops 0.18  vs full -0.080 [-0.147, -0.017]  vs shared -0.020 [-0.057, +0.020]
+  k16_split12      acc 0.853 well-formed 1.00 flops 0.67  vs full +0.020 [-0.017, +0.060]  vs shared +0.080 [+0.027, +0.140]
+  k16_split12b15   acc 0.757 well-formed 0.87 flops 0.13  vs full -0.077 [-0.153, -0.007]  vs shared -0.017 [-0.037, +0.003]
+  k16_split18      acc 0.847 well-formed 0.99 flops 0.50  vs full +0.013 [-0.020, +0.050]  vs shared +0.073 [+0.023, +0.130]
+  k16_split24      acc 0.793 well-formed 0.92 flops 0.33  vs full -0.040 [-0.100, +0.020]  vs shared +0.020 [+0.003, +0.040]
+  k16_split30      acc 0.773 well-formed 0.89 flops 0.17  vs full -0.060 [-0.127, +0.003]  vs shared +0.000 [+0.000, +0.000]
+  k16_split6       acc 0.817 well-formed 1.00 flops 0.83  vs full -0.017 [-0.043, +0.007]  vs shared +0.043 [-0.023, +0.113]
+  k32_full         acc 0.860 well-formed 1.00 flops 1.00  vs shared +0.120 [+0.043, +0.200]
+  k32_shared       acc 0.740 well-formed 0.86 flops 0.00  vs full -0.120 [-0.200, -0.043]
+  k32_shared_blend15 acc 0.687 well-formed 0.84 flops 0.17  vs full -0.173 [-0.260, -0.090]  vs shared -0.053 [-0.103, -0.007]
+  k32_split12      acc 0.850 well-formed 1.00 flops 0.67  vs full -0.010 [-0.040, +0.020]  vs shared +0.110 [+0.033, +0.190]
+  k32_split12b15   acc 0.700 well-formed 0.85 flops 0.12  vs full -0.160 [-0.243, -0.080]  vs shared -0.040 [-0.067, -0.017]
+  k32_split18      acc 0.580 well-formed 0.70 flops 0.50  vs full -0.280 [-0.370, -0.193]  vs shared -0.160 [-0.253, -0.063]
+  k32_split24      acc 0.777 well-formed 0.93 flops 0.33  vs full -0.083 [-0.147, -0.023]  vs shared +0.037 [-0.003, +0.083]
+  k32_split30      acc 0.747 well-formed 0.87 flops 0.17  vs full -0.113 [-0.190, -0.040]  vs shared +0.007 [-0.007, +0.020]
+  k32_split6       acc 0.867 well-formed 1.00 flops 0.83  vs full +0.007 [-0.027, +0.040]  vs shared +0.127 [+0.053, +0.203]
+  k16_split12      vs shared_blend15 (token dial, same base): +0.100 [+0.043, +0.160]
+  k16_split12b15   vs shared_blend15 (token dial, same base): +0.003 [-0.033, +0.040]
+  k16_split18      vs shared_blend15 (token dial, same base): +0.093 [+0.040, +0.153]
+  k16_split24      vs shared_blend15 (token dial, same base): +0.040 [+0.013, +0.070]
+  k16_split30      vs shared_blend15 (token dial, same base): +0.020 [-0.020, +0.057]
+  k16_split6       vs shared_blend15 (token dial, same base): +0.063 [-0.003, +0.133]
+  k32_split12      vs shared_blend15 (token dial, same base): +0.163 [+0.083, +0.247]
+  k32_split12b15   vs shared_blend15 (token dial, same base): +0.013 [-0.033, +0.060]
+  k32_split18      vs shared_blend15 (token dial, same base): -0.107 [-0.203, -0.010]
+  k32_split24      vs shared_blend15 (token dial, same base): +0.090 [+0.040, +0.143]
+  k32_split30      vs shared_blend15 (token dial, same base): +0.060 [+0.013, +0.110]
+  k32_split6       vs shared_blend15 (token dial, same base): +0.180 [+0.100, +0.263]
+[main] answers with non-finite logits at any step (fp16 overflow): 0

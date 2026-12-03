@@ -1,0 +1,59 @@
+C1 unrelated header edit, primary subset n=169 (of 200)
+   header tokens old/new: mean 29.6 / 29.7 (min 28, max 30); context tokens mean 5664
+   full   F1 0.451  same text 1.000  recomputed 1.0000
+   stale  F1 0.450  same text 0.988  recomputed 0.0055
+   rerot  F1 0.279  same text 0.201  recomputed 0.0055
+   stale - full F1 -0.001 [-0.009, +0.006]; same text 167/169
+C2 the question asks for the changed value, n=200: full answers new 199; stale among those: new 199/199, old or both 0; the old cache as is answers old 200/200
+F3 chained edits without refreshing, primary subset n=45
+   depth 1: stale - full F1 +0.000 [+0.000, +0.000]  same text 1.000  KL 0.0053
+   depth 3: stale - full F1 +0.000 [+0.000, +0.000]  same text 0.978  KL 0.0052
+   depth 6: stale - full F1 +0.000 [+0.000, +0.000]  same text 0.978  KL 0.0046
+F2 size x position of an unrelated edit, primary subset
+   front30   n=45 block 30 tok  stale - full F1 +0.000 [+0.000, +0.000]  same text 1.000 (45/45)
+   mid30     n=45 block 30 tok  stale - full F1 +0.000 [+0.000, +0.000]  same text 1.000 (45/45)
+   front200  n=45 block 200 tok  stale - full F1 -0.063 [-0.152, +0.022]  same text 0.644 (29/45)
+   mid200    n=45 block 200 tok  stale - full F1 +0.039 [-0.011, +0.111]  same text 0.911 (41/45)
+   front800  n=45 block 800 tok  stale - full F1 -0.082 [-0.167, -0.016]  same text 0.667 (30/45)
+   mid800    n=45 block 800 tok  stale - full F1 +0.003 [+0.000, +0.010]  same text 0.933 (42/45)
+F1 later text depends on the edited block (valid pair = full answers NEW and the old cache answers OLD)
+   alias n=100 valid 91 usable True: stale 90/91 stale_blend5 90/91 stale_blend15 88/91 stale_sel5 90/91  recomputed stale 0.016, blend15 0.164
+   unit  n=100 valid 98 usable True: stale 90/98 stale_blend5 83/98 stale_blend15 70/98 stale_sel5 84/98  recomputed stale 0.016, blend15 0.164
+   coref n=100 valid 43 usable False: stale 0/43 stale_blend5 0/43 stale_blend15 0/43 stale_sel5 0/43  recomputed stale 0.012, blend15 0.161
+   pooled usable families, old answer comes out, stale: 180/189 = 0.952 [0.912, 0.975]
+   pooled usable families, old answer comes out, stale_blend5: 173/189 = 0.915 [0.867, 0.947]
+   pooled usable families, old answer comes out, stale_blend15: 158/189 = 0.836 [0.777, 0.882]
+   pooled usable families, old answer comes out, stale_sel5: 174/189 = 0.921 [0.873, 0.951]
+   unit euros->dollars: stale 40/48, blend15 24/48
+D layers dial vs tokens dial, primary subset pooled n=169
+   full            F1 0.462  flops 1.000  tokens recomputed 1.000
+   rerot           F1 0.282  flops 0.000  tokens recomputed 0.000
+   shared          F1 0.296  flops 0.000  tokens recomputed 0.000
+   blend15         F1 0.375  flops 0.174  tokens recomputed 0.150
+   shared_blend15  F1 0.414  flops 0.174  tokens recomputed 0.150
+   split6          F1 0.432  flops 0.833  tokens recomputed 1.000
+   split12         F1 0.376  flops 0.667  tokens recomputed 1.000
+   split18         F1 0.346  flops 0.500  tokens recomputed 1.000
+   split24         F1 0.290  flops 0.333  tokens recomputed 1.000
+   split30         F1 0.286  flops 0.167  tokens recomputed 1.000
+   split30 - shared_blend15 F1 -0.128 [-0.197, -0.060]
+E pairwise deltas on 10-paragraph HotpotQA (distractor), primary subset n=113 (of 120); n_passages [10]
+   full      F1 0.507
+   rerot     F1 0.401
+   blend15   F1 0.417
+   add_all   F1 0.001
+   add_odds  F1 0.022
+   add_top1  F1 0.453
+   add_mean  F1 0.445
+   gate, two predecessors, dependent triples n=12, layers 24-35, K: |error of the sum| / |joint effect| = 0.850 [0.745, 0.979]; mean 0.468 [0.412, 0.541]
+   gate, two predecessors, dependent triples n=12, layers 24-35, V: |error of the sum| / |joint effect| = 0.876 [0.827, 0.920]; mean 0.530 [0.494, 0.573]
+H cache each chunk after a generic filler paragraph, primary subset pooled n=308
+   full      F1 0.445
+   rerot     F1 0.292
+   shared    F1 0.303
+   primed_a  F1 0.310
+   primed_a - rerot F1 +0.019 [-0.023, +0.060]; primed_a - shared +0.007 [-0.016, +0.031]
+G1 sparse top-k attention with a certificate, entity edit n=24: k=8 work that survives 0.025, rows certified layer 0 0.77, max over layers>=1 0.1313; k=32 work that survives 0.013, rows certified layer 0 0.46, max over layers>=1 0.0000;
+G1 sparse top-k attention with a certificate, header edit n=24: k=8 work that survives 0.032, rows certified layer 0 0.87, max over layers>=1 0.2612; k=32 work that survives 0.018, rows certified layer 0 0.63, max over layers>=1 0.0000; F1 full 0.547, rerot 0.426, sparse8 0.472, sparse32 0.535
+G2 MLP output from a few neurons, entity edit n=24: F1 full 0.510, stale 0.498, frozen 0.488, recon64 0.101, recon128 0.062
+G2 MLP output from a few neurons, header edit n=24: F1 full 0.547, stale 0.547, frozen 0.547, recon64 0.076, recon128 0.069
