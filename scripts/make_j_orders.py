@@ -17,6 +17,17 @@ application's order, one permutation of them per arm, the question, and the hit 
 every arm on those requests and on the whole trace (checked here by replaying the orders
 through a fresh trie before writing); for HotpotQA distractor and LongBench one
 permutation per arm and item. Permutations of at most 16 blocks are hex strings.
+
+PROVENANCE OF THE SHIPPED FILE. ``src/kvreuse/j_orders_data.py`` as committed was written on
+2026-12-03 by the first version of this script and is what the 3B run of that day used; it
+is deliberately NOT regenerated. That version assumed HotpotQA distractor had no reuse:
+it stored a hit rate of 0 for every arm there and shipped the popularity and best-path
+orders as copies of the hash order. An independent review replayed the orders: 4,956 of
+the 5,000 paragraph occurrences are distinct, the hash orders hit 0.07 % of the block
+tokens, and real popularity / best-path orders hit 0.12 % and differ from hash in 7 and
+26 of 500 items. This version simulates that trace like the others (``--dry-run`` prints
+what it would ship). Regenerating changes HotpotQA's ``pop`` and ``best`` arms, nothing
+else. ``--mhr-bounds`` prints MultiHopRAG's hit rates at other cache bounds.
 """
 
 import argparse
@@ -36,21 +47,15 @@ from kvreuse.data_new import load_graph
 
 ROOT = Path(__file__).resolve().parents[1]
 TTL = 200
-ARMS = {"app": ("relevance", 0), "hash": ("hash", 0), "pop": ("pop_frozen", 0), "best": ("trie_best", 0),
-        "pin": ("pop_pin", 0), "rand1": ("random", 1), "rand2": ("random", 2)}
+ARMS = S.ARMS
 FEWSHOT = {"fewshot8": (8, 64), "fewshot16": (16, 256)}
 N_REQ = 3000
 N_EVAL = {"fewshot8": 1500, "fewshot16": 1500, "mhr": 850, "hotpot": 500, "longbench": 150}
 sha = lambda text: hashlib.sha1(text.encode()).hexdigest()
 
 
-def policies(reqs, tok_len, hkey, top):
-    orders, hits = {}, {}
-    for arm, (pol, seed) in ARMS.items():
-        o = []
-        hits[arm] = S.run_policy(pol, reqs, tok_len, hkey, ttl=TTL, seed=seed, orders_out=o, top=top)
-        orders[arm] = o
-    return orders, hits
+def policies(reqs, tok_len, hkey, top, ttl=TTL):
+    return S.run_arms(reqs, tok_len, hkey, top, ttl=ttl)
 
 
 def perm(app, order):
@@ -104,14 +109,35 @@ def bm25_topk(docs, queries, k, bs=200):
     return top
 
 
+def mhr_bounds(tok):
+    """MultiHopRAG, hit rate on the evaluated requests at other cache bounds (each bound is its
+    own simulation: the policies choose other orders, so J's quality numbers hold for ttl200 only)."""
+    ntok = lambda texts: [len(x) for x in tok(list(texts), add_special_tokens=False)["input_ids"]]
+    docs, _, mq = mhr_corpus()
+    top = bm25_topk(docs, [x["query"] for x in mq], 10)
+    used = sorted(set(top.ravel().tolist()))
+    remap = {g: i for i, g in enumerate(used)}
+    tl = ntok([docs[g] for g in used])
+    reqs = [[remap[g] for g in row] for row in top.tolist()]
+    ev = range(len(mq) - N_EVAL["mhr"], len(mq))
+    for name, ttl in (("ttl20", 20), ("ttl200", 200), ("unbounded", None)):
+        _, hits = S.run_arms(reqs, tl, [sha(docs[g]) for g in used], top="first", ttl=ttl)
+        print(f"mhr {name:9s} hit rate on the evaluated requests: "
+              + "  ".join(f"{a} {100 * S.hit_rate(h, reqs, tl, only=ev):.2f}" for a, h in hits.items()))
+
+
 def main():
     from transformers import AutoTokenizer
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dense-dir", required=True)
+    ap.add_argument("--dense-dir")
     ap.add_argument("--tokenizer", default="Qwen/Qwen2.5-3B-Instruct")
+    ap.add_argument("--mhr-bounds", action="store_true", help="only print MultiHopRAG hit rates at ttl20 / ttl200 / unbounded")
+    ap.add_argument("--dry-run", action="store_true", help="compute and print, do not write j_orders_data.py")
     args = ap.parse_args()
     tok = AutoTokenizer.from_pretrained(args.tokenizer)
+    if args.mhr_bounds:
+        return mhr_bounds(tok)
     ntok = lambda texts: [len(x) for x in tok(list(texts), add_special_tokens=False)["input_ids"]]
     out, summary = {}, {}
 
@@ -149,22 +175,36 @@ def main():
                               for i in range(*ev)]}
     summary["mhr"] = out["mhr"]["hit"]
 
+    # HotpotQA distractor. The paragraph sets of different questions overlap very little, but not
+    # at all is an assumption: the trace is simulated like the others (a paragraph = its token
+    # sequence), in the order the items are evaluated. NOTE: the file the 3B run of 2026-12-03
+    # used was written by an earlier version of this script that set every hit rate to 0 here and
+    # shipped pop = best = hash; a replay of those orders gives 0.07 % (hash), and this code gives
+    # 0.12 % for pop and best with 7 and 26 of 500 orders different from hash.
     items = load_graph(tok, n=N_EVAL["hotpot"])
-    recs = []
+    gid, reqs, tl, hk = {}, [], [], []
     for p in items:
         texts = [tok.decode(c) for c in p.chunks]
         Q, W = bm25_scores(texts, [p.meta["question"]])
         sc = (Q @ W).toarray()[0]
-        app = sorted(range(len(texts)), key=lambda j: (-sc[j], j))
-        hk = [sha(t) for t in texts]
-        h = sorted(app, key=lambda j: hk[j])
-        r1, r2 = app[:], app[:]
-        random.Random(f"j-hotpot-1-{p.meta['id']}").shuffle(r1)
-        random.Random(f"j-hotpot-2-{p.meta['id']}").shuffle(r2)
-        # disjoint paragraph sets: popularity and the trie have nothing to follow and fall back to the hash order
-        o = {"hash": h, "pop": h, "best": h, "pin": [j for j in h if j != app[0]] + [app[0]], "rand1": r1, "rand2": r2}
-        recs.append({"id": p.meta["id"], "blocks": app, "perm": {a: perm(app, x) for a, x in o.items()}})
-    out["hotpot"] = {"kind": "hotpot", "items": recs, "hit": {a: {"eval": 0.0, "trace": 0.0} for a in ARMS}}
+        rank = sorted(range(len(texts)), key=lambda j: (-sc[j], j))       # application order: BM25 within the ten
+        for j, c in enumerate(p.chunks):
+            if tuple(c) not in gid:
+                gid[tuple(c)] = len(gid)
+                tl.append(len(c))
+                hk.append(sha(texts[j]))
+        reqs.append([gid[tuple(p.chunks[j])] for j in rank])
+        p.meta["_rank"] = rank
+    orders, hits = policies(reqs, tl, hk, top="first")
+    ev = [0, len(items)]
+    recs = []
+    for i, p in enumerate(items):
+        back = dict(zip(reqs[i], p.meta["_rank"]))                        # global id -> dataset index
+        recs.append({"id": p.meta["id"], "blocks": p.meta["_rank"],
+                     "perm": {a: perm(reqs[i], o[i]) for a, o in orders.items() if a != "app"}})
+        assert all(sorted(back[b] for b in o[i]) == sorted(p.meta["_rank"]) for o in orders.values())
+    out["hotpot"] = {"kind": "hotpot", "ttl": TTL, "items": recs, "hit": rates(hits, reqs, tl, ev, orders)}
+    summary["hotpot"] = out["hotpot"]["hit"]
 
     recs = []
     for p in [x for ds in ("hotpotqa", "2wikimqa") for x in load_longbench(tok, datasets=(ds,), n_per=N_EVAL["longbench"])]:
@@ -185,14 +225,16 @@ def main():
     meta = {"generated_by": "scripts/make_j_orders.py", "tokenizer": args.tokenizer, "ttl": TTL,
             "dense_selector": "cosine of Qwen/Qwen3-Embedding-0.6B question embeddings (last token, no instruction)",
             "sha1_json": hashlib.sha1(raw).hexdigest(), "hit": summary}
+    for name, h in summary.items():
+        print(f"{name:10s} hit rate, evaluated requests (whole trace): "
+              + "  ".join(f"{a} {v['eval'] * 100:.2f} ({v['trace'] * 100:.2f})" for a, v in h.items()))
+    if args.dry_run:
+        return print("dry run: j_orders_data.py not written")
     (ROOT / "src" / "kvreuse" / "j_orders_data.py").write_text(
         '"""GENERATED by scripts/make_j_orders.py: the block orders of Experiment J and their simulated hit\n'
         'rates (zlib + base64 of a JSON document; see ``data_j.orders()``). Do not edit."""\n\n'
         f"META = {json.dumps(meta, indent=1)}\n\nBLOB = (\n{lines}\n)\n")
     print(f"wrote j_orders_data.py: {len(raw) / 1e6:.1f} MB of JSON -> {len(blob) / 1e3:.0f} kB")
-    for name, h in summary.items():
-        print(f"{name:10s} hit rate, evaluated requests (whole trace): "
-              + "  ".join(f"{a} {v['eval'] * 100:.1f} ({v['trace'] * 100:.1f})" for a, v in h.items()))
 
 
 if __name__ == "__main__":

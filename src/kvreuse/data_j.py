@@ -5,6 +5,11 @@ selector needs an embedding model; the texts are rebuilt here, deterministically
 the datasets (TREC, MultiHopRAG, HotpotQA distractor, LongBench), and checked against
 the fingerprints stored with the orders.
 
+The shipped file is the one the 3B run of 2026-12-03 used and is not regenerated. Its
+HotpotQA part stores a hit rate of 0 for every arm and ``pop`` / ``best`` as copies of
+``hash`` (the generator then assumed no reuse there; a replay gives 0.07-0.12 %); the
+generator has since been corrected, see ``scripts/make_j_orders.py``.
+
 An item: {setting, key, prefix, blocks (token lists in the APPLICATION's order), suffix,
 orders {arm: permutation of range(len(blocks))}, top (index, in the application's order,
 of the most relevant block, or None), support (indices of supporting blocks, or None),

@@ -107,6 +107,24 @@ def _bucket(pos, n):
     return 0 if 3 * pos < n else 2 if 3 * pos >= 2 * n else 1
 
 
+HOTPOT_NOTE = ("hit rates of the orders shipped for the 2026-12-03 run were stored as 0 and pop/best as copies of "
+               "hash; a replay of those orders gives 0.07 % (hash); see scripts/make_j_orders.py")
+
+
+def hit_scope(setting, n_run):
+    """The hit rates shipped with the orders are aggregates over ALL the evaluated requests
+    of a setting. A run that covers only part of them (KV_N_J_*, a smoke, a crash) is
+    compared here with a hit rate of another population: say so. None where no hit rate
+    is simulated."""
+    from .data_j import orders
+
+    d = orders()[setting]
+    if not d.get("hit"):
+        return None
+    n = len(d["items"])
+    return {"n_shipped": n, "n_run": int(n_run), "partial": int(n_run) != n}
+
+
 def _setting(items, setting, hit):
     from .data_j import J_ARMS, J_PRIMARY
 
@@ -133,6 +151,8 @@ def _setting(items, setting, hit):
              "kl_app": float(g(arm, "kl_app").mean()),
              "copied": float(np.mean([it["arms"][arm]["same_order_as"] is not None for it in items])),
              "same_order_as_app": float(np.mean([it["orders"][arm] == it["orders"]["app"] for it in items]))}
+        # individual answers behind the mean: scored better / worse than with app; answer differs at all
+        e["corrected"], e["broken"], e["changed"] = int((d > 0).sum()), int((d < 0).sum()), int(fl.sum())
         e["acceptable"] = bool(e["vs_app"]["lo"] > -MARGIN_J)
         e["flip_above_floor"] = bool(e["flip_minus_floor"]["lo"] > 0)
         if not fewshot:
@@ -159,6 +179,7 @@ def _setting(items, setting, hit):
     if hit:
         out["app"]["hit"] = hit["app"]["eval"]
         out["app"]["hit_trace"] = hit["app"]["trace"]
+        out["hit_scope"] = {**hit_scope(setting, len(items)), "note": HOTPOT_NOTE if setting == "hotpot" else None}
     return out
 
 
@@ -191,6 +212,12 @@ def report_j(res):
         print(f"\n-- J {name}: n={d['n']}, {d['blocks']:.0f} blocks = {d['block_tokens']:.0f} tokens; {d['score']} with the "
               f"application's order {100 * a0['score']:.1f}" + (f", EM {100 * a0['em']:.1f}" if "em" in a0 else "")
               + (f"; its hit rate in the simulation {100 * a0['hit']:.1f} % of the block tokens" if "hit" in a0 else ""))
+        hs = d.get("hit_scope")
+        if hs and hs["partial"]:
+            print(f"   WARNING: the hit rates below are the shipped aggregates over all {hs['n_shipped']} evaluated "
+                  f"requests of this setting; this run has {hs['n_run']} of them, so they describe another population")
+        if hs and hs.get("note"):
+            print(f"   NOTE: {hs['note']}")
         print(f"   noise floor: two random orders disagree on the answer in {ci(d['flip_floor'])} % of the items")
         print(f"   {'arm':6s} {'hit %':>6s} {'gain':>6s}  {'points vs app [95% CI]':26s} {'above -2':>8s}  "
               f"{'answer changes % [95% CI]':26s} {'minus floor':24s} {'KL':>6s} {'copies':>6s}")
@@ -199,6 +226,8 @@ def report_j(res):
             print(f"   {arm:6s} " + (f"{100 * e['hit']:6.1f} {100 * e['hit_gain']:+6.1f}" if "hit" in e else f"{'':6s} {'':6s}")
                   + f"  {ci(e['vs_app']):26s} {str(e['acceptable']):>8s}  {ci(e['flip']):26s} {ci(e['flip_minus_floor']):24s} "
                   f"{e['kl_app']:6.3f} {e['copied']:6.2f}{tag}")
+        print("   individual answers against app (scored better / scored worse / answer differs): " + ", ".join(
+            f"{arm} {e['corrected']} / {e['broken']} / {e['changed']}" for arm, e in d["arms"].items()))
         for arm, e in d["arms"].items():
             if "by_top_position" in e and arm in (d["primary"], "pop", "pin", "rand1"):
                 print(f"   {arm}: by where the most relevant block lands: " + "; ".join(
@@ -210,4 +239,6 @@ def report_j(res):
                     for b, v in e["by_support_moved_to_middle"].items()))
         v = d["verdict"]
         print(f"   PRIMARY {v['arm']} - app: acceptable (CI above -2 points): {v['acceptable']}; answer changes above the "
-              f"random-order floor: {v['flip_above_floor']}; the order is free: {v['free']}")
+              f"random-order floor: {v['flip_above_floor']}; the order is free (registered rule): {v['free']}")
+        print("   reading note (added after an independent review): 'not above the floor' is an interval that includes "
+              "0, not evidence that as few answers change; the floor also compares two shuffles, not app")

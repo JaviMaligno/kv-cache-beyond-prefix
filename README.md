@@ -1134,7 +1134,8 @@ to scale up, not to conclude), and B2 uses 60 questions per config as E did. Siz
 
 ## Experiment I (branch `new-methods`): two controls for the boundary of stale reuse
 
-**Status: code, exactness tests and a 0.5B CPU smoke only; not run on the 3B model.**
+**Status: I ran on the 3B model on 2026-12-03; the results are in `RESULTS.md`, section I. The
+text below is the design and the 0.5B smoke as written before that run.**
 Asked for by the external review of 2026-12-03, so that the F1 failure rests on a
 mechanism and not on one construction, and so that F2's size effect is not confounded
 with the kind of text. Pre-registration: docstring of `src/kvreuse/analyze_i.py`
@@ -1264,7 +1265,18 @@ cheapest lever if it runs long is `KV_N_I2=40` (−0.53 GPU-h).
 
 ## Experiment J (branch `new-methods`): what a cache-chosen block order costs in quality
 
-**Status: code, tests and a 0.5B CPU smoke only; not run on the 3B model.**
+**Status: J ran on the 3B model on 2026-12-03 (4,650 items, 150 min); the results are in
+`RESULTS.md`, section J. The text below is the design and the 0.5B smoke as written before
+that run.** In short, and with the caveats an independent review of the run asked for:
+on one model and one warm trace per setting, the cache-chosen order met the −2-point
+mean-quality margin with 8 TREC demos and on MultiHopRAG while individual answers still
+changed; with 16 demos it is inconclusive; on HotpotQA distractor, where BM25 puts a
+supporting paragraph first in 448 of 500 prompts, replacing that ranking cost 7.2 F1
+points for negligible reuse. The hit rates are simulated block tokens at one cache bound
+(entries expire after 200 requests), not timings. The order file shipped for that run
+stored HotpotQA's hit rates as 0 and its `pop` and `best` orders as copies of `hash`
+(real hits 0.07–0.12 %); the generator is corrected for future runs and the shipped file
+is left as the run used it.
 
 **The mechanism is not ours.** Reordering prompt content so that it follows an already
 cached prefix is published: CacheWeaver (arXiv 2606.19667), ContextPilot (arXiv
@@ -1290,7 +1302,7 @@ prompt with the same blocks. Only their order changes.
 | `fewshot8`: TREC, dense selector, 8 of 64 | 1,500 | 8 demos, about 135 tokens | 12.8 / 28.0 / 30.6 / 42.9 / 26.3 |
 | `fewshot16`: TREC, dense selector, 16 of 256 | 1,500 | 16 demos, about 270 tokens | 4.1 / 10.7 / 11.7 / 20.0 / 10.7 |
 | `mhr`: MultiHopRAG, BM25 top 10 of 7,395 passages | 850 | 10 passages, about 2.2k tokens | 6.2 / 12.2 / 18.2 / 22.6 / 14.2 |
-| `hotpot`: HotpotQA distractor, the question's 10 paragraphs ranked by BM25 | 500 | about 1.4k tokens | 0 for every arm: the sets of different questions do not overlap, so `pop` and `best` are copies of `hash` |
+| `hotpot`: HotpotQA distractor, the question's 10 paragraphs ranked by BM25 | 500 | about 1.4k tokens | stored as 0 for every arm, with `pop` and `best` shipped as copies of `hash`: an assumption that was wrong by a little (4,956 of 5,000 paragraph occurrences are distinct; replayed hits 0.07 % for hash, 0.12 % for real popularity and best path) |
 | `longbench`: hotpotqa + 2wikimqa at 6,000 tokens | 150 per dataset | A's passages | no trace: `app`, `hash`, `rand1`, `rand2` only |
 
 The few-shot selector is the **dense** one (cosine of Qwen3-Embedding-0.6B question
@@ -1325,6 +1337,7 @@ there for the flip rates and the position analysis.
 | `tests/test_order_sim.py` S1–S5 (written first) | trie and TTL; every policy a permutation; `hash` depends only on the set; `pin` = popularity with the most relevant block last; best path vs a greedy dead end; hits never above the pairwise bound |
 | `tests/test_order_data.py` D1–D3 | shipped document: sizes, arms, whole-trace hit rates = the CPU simulation; items: permutations, `hash` = SHA-1 order of the block texts, `pin` ends with the most relevant block, HotpotQA `pop` = `best` = `hash`; position buckets |
 | `tests/test_smoke_j.py` | all five settings end to end, copies, analysis, resume |
+| `tests/test_j_fixes.py` X1–X3 (after the review of the run) | the generator's arms are computed on whatever trace it is given, never assumed; the analyzer flags a run that covers only part of the evaluated requests; corrected / broken answer counts |
 
 ### What the 0.5B CPU smoke of J shows (sanity only, not a result)
 
@@ -1504,5 +1517,5 @@ src/kvreuse/run_j.py    runner for J (full prefill per order)
 src/kvreuse/analyze_j.py   pre-registration (docstring) and analysis of J
 tests/                  V0-V5 + T1-T5 validation, C/D/E exactness tests (test_new_methods, test_e_composition), F/G/H/I exactness tests (test_boundary, test_probes, test_primed, test_mechanism), reporting-fix tests, scorer tests, five end-to-end smokes
 kaggle/                 build.py, run_template.py, kv-beyond-prefix/{run.py,kernel-metadata.json}
-RESULTS.md              results on the 3B model: A, B1, B2 (2026-12-01), C, D, E (2026-12-02), F, G, H (2026-12-03)
+RESULTS.md              results on the 3B model: A, B1, B2 (2026-12-01), C, D, E (2026-12-02), F, G, H, I, J (2026-12-03)
 ```

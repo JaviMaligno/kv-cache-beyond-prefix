@@ -148,6 +148,23 @@ def run_policy(policy, reqs, tok_len, hkey, ttl=None, seed=0, orders_out=None, t
     return hits
 
 
+# Experiment J's arms: name -> (policy, seed)
+ARMS = {"app": ("relevance", 0), "hash": ("hash", 0), "pop": ("pop_frozen", 0), "best": ("trie_best", 0),
+        "pin": ("pop_pin", 0), "rand1": ("random", 1), "rand2": ("random", 2)}
+
+
+def run_arms(reqs, tok_len, hkey, top, ttl=200):
+    """Every arm of Experiment J over ONE trace, each with its own cache: ({arm: orders},
+    {arm: hit tokens per request}). Nothing is assumed about the trace: where requests
+    share no block the hits come out as 0, they are not set to 0."""
+    orders, hits = {}, {}
+    for arm, (pol, seed) in ARMS.items():
+        o = []
+        hits[arm] = run_policy(pol, reqs, tok_len, hkey, ttl=ttl, seed=seed, orders_out=o, top=top)
+        orders[arm] = o
+    return orders, hits
+
+
 def replay(orders, tok_len, ttl=None):
     """Hit tokens of a FIXED list of orders served one after the other (what any policy's
     output would hit): used to check shipped orders against their shipped hit rates."""

@@ -123,7 +123,7 @@ Reference: APE reports about a 49 % drop for **naive parallel encoding** in ICL;
 the `parallel` arm is that setting (without temperature/scale). The other reuse arms
 use sequential re-rotated positions and are not directly comparable to that figure.
 
-## C to H — attempts to reuse beyond the prefix (branch `new-methods`)
+## C to J — attempts to reuse beyond the prefix (branch `new-methods`)
 
 Kaggle, Qwen2.5-3B-Instruct, fp16, 2 x T4, 0 answers with non-finite logits in the three
 runs: C and D on 2026-12-02 (80.3 min), E on 2026-12-02 (71.7 min), F, G and H on
@@ -371,3 +371,84 @@ primary subset, n=84 per condition, stale against full:
   numerical floor of splitting the fp16 prefill.
 * Times are medians of 3 warm repeats on 5 questions per condition, research code on a T4:
   not a serving number.
+
+### J — quality cost of a cache-chosen order (2026-12-03, 150.3 min)
+
+The mechanism is not ours: reordering blocks so that they follow an already cached prefix
+is published (CacheWeaver, arXiv 2606.19667; ContextPilot, arXiv 2511.03475; KaleidoKV,
+arXiv 2611.19253). What is measured here is its quality cost. Unlike C–I, **nothing is
+approximated**: every arm is a full, exact prefill of the same blocks, and only their
+order changes. `app` = the application's order (few-shot: most similar demo last;
+retrieval: BM25 rank); `best` = the longest cached path the simulated cache had for that
+request. Hit rate = share of the reorderable block tokens served from a prefix trie whose
+entries expire 200 requests after their last use, simulated on CPU on the same requests;
+it is a token count, not a timing. 4,650 items, 0 non-finite answers. Printed analysis:
+`results/new-methods-2026-12-03/summary-j.txt`. An independent review rescored the shards
+and replayed the orders; the wording below is the one it allows.
+
+Primary contrast of each setting (registered margin: the lower bound of the paired 95 % CI
+above −2 points):
+
+| setting | n | simulated hits, `app` → primary | primary − `app`, points | verdict at −2 | answers scored better / worse | answer differs from `app` | two random orders differ |
+|---|---|---|---|---|---|---|---|
+| TREC few-shot, 8 of 64, `best` | 1,500 | 12.8 % → 42.9 % | +2.2 [+0.3, +4.0] accuracy | meets it | 117 / 84 | 235 (15.7 %) | 218 (14.5 %) |
+| TREC few-shot, 16 of 256, `best` | 1,500 | 4.1 % → 20.0 % | −0.6 [−2.3, +1.2] accuracy | inconclusive | 84 / 93 | 206 (13.7 %) | 191 (12.7 %) |
+| MultiHopRAG, BM25 top 10, `best` | 850 | 6.2 % → 22.6 % | +1.3 [−0.5, +3.1] F1 | meets it | 39 / 27 | 112 (13.2 %) | 108 (12.7 %) |
+| HotpotQA distractor, 10 paragraphs, `hash` | 500 | 0 % → 0.07 % | −7.2 [−10.6, −3.9] F1 | fails | 40 / 88 | 181 (36.2 %) | 164 (32.8 %) |
+| LongBench 6k tokens, `hash` | 300 | no trace | −0.2 [−4.4, +3.9] F1 | inconclusive | 32 / 34 | 118 (39.3 %) | 119 (39.7 %) |
+
+* **TREC with 8 demos and MultiHopRAG meet the mean-quality margin; individual answers
+  still change.** With 8 demos the cache-chosen order turns 117 wrong answers right and 84
+  right answers wrong; on MultiHopRAG F1 rises on 39 questions and falls on 27. The number
+  of changed answers is of the size of the disagreement between two random orders (excess
+  +1.1 [−1.0, +3.3] and +0.5 [−2.1, +3.2] points), but an interval that includes zero does
+  not show that as few answers change: that claim is not made.
+* **TREC with 16 demos is inconclusive**: the interval admits a loss larger than the margin
+  and a small gain.
+* **HotpotQA: the loss is real and the reuse negligible.** There the application's order is
+  BM25 *within the question's ten paragraphs*, which puts a supporting paragraph first in
+  448 of 500 prompts (97 of 500 in the dataset's own order) and both supports in the first
+  two positions in 187 (9). Any order that discards it loses: hash −7.2 F1 (EM −7.6
+  [−11.2, −4.0]), pin −5.6 [−9.1, −2.2], the two random orders −4.5 and −6.7. The paragraph
+  sets of different questions hardly overlap, so no order buys reuse (below).
+* **Pinning the most relevant block next to the question** (`pin` against `pop`) reduces the
+  label changes against `app` by 5.5 points [3.9, 7.0] with 8 demos (10.8 % against 16.3 %)
+  and 2.1 [0.9, 3.3] with 16, and costs hit rate: 30.6 % → 26.3 % and 11.7 % → 10.7 %. On
+  MultiHopRAG it does not reduce them (15.2 % against 14.0 %).
+* Most-similar-last shows no accuracy advantage here: the random orders score +1.8 / +1.3
+  points against it with 8 demos and −0.5 / −1.6 with 16.
+
+Cost-benefit, all arms (points against `app` with 95 % CI; hit rate on the evaluated requests):
+
+| arm | TREC 8 of 64: hits, accuracy | TREC 16 of 256: hits, accuracy | MultiHopRAG: hits, F1 |
+|---|---|---|---|
+| `app` | 12.8 %, 70.1 | 4.1 %, 79.4 | 6.2 %, 56.1 |
+| `hash` | 28.0 %, +2.1 [+0.3, +3.8] | 10.7 %, +0.4 [−1.3, +2.1] | 12.2 %, +0.8 [−1.0, +2.5] |
+| `pop` | 30.6 %, +2.1 [+0.3, +4.0] | 11.7 %, −0.2 [−2.0, +1.6] | 18.2 %, +0.6 [−1.3, +2.4] |
+| `best` | 42.9 %, +2.2 [+0.3, +4.0] | 20.0 %, −0.6 [−2.3, +1.2] | 22.6 %, +1.3 [−0.5, +3.1] |
+| `pin` | 26.3 %, +1.1 [−0.5, +2.6] | 10.7 %, −0.1 [−1.7, +1.5] | 14.2 %, +0.7 [−1.2, +2.6] |
+| `rand1` | 13.2 %, +1.8 [+0.1, +3.5] | 3.8 %, −0.5 [−2.2, +1.1] | 2.4 %, +2.2 [+0.4, +3.9] |
+| `rand2` | 13.4 %, +1.3 [−0.6, +3.1] | 4.0 %, −1.6 [−3.3, +0.1] | 2.5 %, +0.1 [−1.8, +1.9] |
+
+Only the `best` rows are primary; the others are secondary and uncorrected.
+
+Limits:
+
+* One model (greedy Qwen2.5-3B-Instruct, fp16), one trace per setting, one pool and one
+  policy history; the evaluated TREC questions are training questions outside the demo pool.
+* **The cache bound is one scenario.** Entries expire after 200 requests, no byte cap, each
+  policy with its own cache. On MultiHopRAG the same simulator gives, `app` → `best` on the
+  evaluated requests, 1.8 % → 10.0 % with a 20-request expiry and 30.7 % → 49.9 % with no
+  expiry (`scripts/make_j_orders.py --mhr-bounds`). At those bounds the policies choose
+  other orders, so the quality intervals above hold for the 200-request bound only.
+* Hits are whole reorderable blocks in a simulation: no shared header, no partial-block or
+  page-boundary effect, no routing or lookup time. No latency was measured.
+* **HotpotQA accounting error in the run's orders** (found by the review, not corrected in
+  the data): the order generator assumed no reuse there, stored a hit rate of 0 for every
+  arm and shipped `pop` and `best` as copies of `hash`. Replaying the shipped orders gives
+  0.07 % for hash; real popularity and best-path orders give 0.12 % and differ from hash
+  in 7 and 26 of 500 items. So on HotpotQA only `hash`, `pin` and the two random orders
+  are distinct comparisons. The generator now simulates that trace like the others for
+  future runs; the shipped file and the results above are those of the run.
+* The five primary contrasts are uncorrected. At 99 % the two that meet the margin still
+  clear −2; TREC-8's interval then includes zero ([−0.2, +4.7]).

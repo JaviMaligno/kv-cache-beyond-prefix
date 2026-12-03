@@ -1,0 +1,92 @@
+[main] workers exited with [0, 0] after 150.3 min
+
+== J: quality cost of a cache-chosen block order. Every arm is a full, exact prefill; only the order of the blocks changes. The mechanism is published (CacheWeaver, ContextPilot, KaleidoKV); this measures it. ==
+
+-- J fewshot8: n=1500, 8 blocks = 125 tokens; accuracy (strict) with the application's order 70.1; its hit rate in the simulation 12.8 % of the block tokens
+   noise floor: two random orders disagree on the answer in +14.5 [+12.7, +16.3] % of the items
+   arm     hit %   gain  points vs app [95% CI]     above -2  answer changes % [95% CI]  minus floor                  KL copies
+   hash     28.0  +15.1  +2.1 [+0.3, +3.8]              True  +13.9 [+12.1, +15.7]       -0.7 [-2.7, +1.4]         0.593   0.00
+   pop      30.6  +17.7  +2.1 [+0.3, +4.0]              True  +16.3 [+14.4, +18.1]       +1.7 [-0.3, +3.7]         0.684   0.00
+   best     42.9  +30.1  +2.2 [+0.3, +4.0]              True  +15.7 [+13.9, +17.5]       +1.1 [-1.0, +3.3]         0.783   0.00  PRIMARY
+   pin      26.3  +13.4  +1.1 [-0.5, +2.6]              True  +10.8 [+9.3, +12.4]        -3.7 [-5.8, -1.7]         0.346   0.11
+   rand1    13.2   +0.4  +1.8 [+0.1, +3.5]              True  +13.7 [+11.9, +15.5]       -0.9 [-2.9, +1.1]         0.663   0.00
+   rand2    13.4   +0.5  +1.3 [-0.6, +3.1]              True  +15.7 [+13.9, +17.6]       +1.1 [-0.7, +2.9]         0.684   0.00
+   pop: by where the most relevant block lands: first third n=526 +2.7 [-0.6, +5.9] pts, changes 18 %; middle n=610 +2.1 [-1.0, +5.2] pts, changes 17 %; last third n=364 +1.4 [-1.6, +4.4] pts, changes 12 %
+   best: by where the most relevant block lands: first third n=691 +3.3 [+0.4, +6.4] pts, changes 19 %; middle n=477 +3.1 [-0.2, +6.5] pts, changes 16 %; last third n=332 -1.5 [-4.2, +1.2] pts, changes 9 %
+   pin: by where the most relevant block lands: first third n=0; middle n=0; last third n=1500 +1.1 [-0.5, +2.6] pts, changes 11 %
+   rand1: by where the most relevant block lands: first third n=553 +3.1 [+0.0, +6.1] pts, changes 16 %; middle n=568 +1.4 [-1.1, +4.0] pts, changes 12 %; last third n=379 +0.5 [-2.6, +3.7] pts, changes 12 %
+   PRIMARY best - app: acceptable (CI above -2 points): True; answer changes above the random-order floor: False; the order is free: True
+
+-- J fewshot16: n=1500, 16 blocks = 252 tokens; accuracy (strict) with the application's order 79.4; its hit rate in the simulation 4.1 % of the block tokens
+   noise floor: two random orders disagree on the answer in +12.7 [+11.1, +14.4] % of the items
+   arm     hit %   gain  points vs app [95% CI]     above -2  answer changes % [95% CI]  minus floor                  KL copies
+   hash     10.7   +6.7  +0.4 [-1.3, +2.1]              True  +12.5 [+10.9, +14.2]       -0.2 [-2.2, +1.8]         0.696   0.00
+   pop      11.7   +7.6  -0.2 [-2.0, +1.6]             False  +14.0 [+12.3, +15.7]       +1.3 [-0.7, +3.2]         0.672   0.00
+   best     20.0  +16.0  -0.6 [-2.3, +1.2]             False  +13.7 [+12.0, +15.5]       +1.0 [-0.9, +2.9]         0.718   0.00  PRIMARY
+   pin      10.7   +6.6  -0.1 [-1.7, +1.5]              True  +11.9 [+10.2, +13.5]       -0.9 [-2.7, +1.0]         0.524   0.05
+   rand1     3.8   -0.2  -0.5 [-2.2, +1.1]             False  +12.5 [+10.9, +14.2]       -0.2 [-1.9, +1.6]         0.706   0.00
+   rand2     4.0   -0.1  -1.6 [-3.3, +0.1]             False  +12.9 [+11.2, +14.6]       +0.2 [-1.5, +1.9]         0.686   0.00
+   pop: by where the most relevant block lands: first third n=572 -0.9 [-3.7, +1.9] pts, changes 14 %; middle n=473 +0.6 [-2.3, +3.6] pts, changes 12 %; last third n=455 -0.2 [-3.7, +3.3] pts, changes 16 %
+   best: by where the most relevant block lands: first third n=580 -1.4 [-4.5, +1.7] pts, changes 16 %; middle n=472 -0.8 [-3.8, +2.1] pts, changes 12 %; last third n=448 +0.7 [-2.5, +3.8] pts, changes 13 %
+   pin: by where the most relevant block lands: first third n=0; middle n=0; last third n=1500 -0.1 [-1.7, +1.5] pts, changes 12 %
+   rand1: by where the most relevant block lands: first third n=571 -2.6 [-5.3, +0.0] pts, changes 13 %; middle n=466 -0.6 [-3.9, +2.6] pts, changes 13 %; last third n=463 +2.2 [-0.6, +5.0] pts, changes 12 %
+   PRIMARY best - app: acceptable (CI above -2 points): False; answer changes above the random-order floor: False; the order is free: False
+
+-- J mhr: n=850, 10 blocks = 2114 tokens; F1 with the application's order 56.1, EM 55.4; its hit rate in the simulation 6.2 % of the block tokens
+   noise floor: two random orders disagree on the answer in +12.7 [+10.5, +14.9] % of the items
+   arm     hit %   gain  points vs app [95% CI]     above -2  answer changes % [95% CI]  minus floor                  KL copies
+   hash     12.2   +6.0  +0.8 [-1.0, +2.5]              True  +12.9 [+10.8, +15.2]       +0.2 [-2.2, +2.7]         0.322   0.00
+   pop      18.2  +12.0  +0.6 [-1.3, +2.4]              True  +14.0 [+11.8, +16.4]       +1.3 [-1.2, +3.8]         0.400   0.05
+   best     22.6  +16.4  +1.3 [-0.5, +3.1]              True  +13.2 [+10.9, +15.5]       +0.5 [-2.1, +3.2]         0.362   0.00  PRIMARY
+   pin      14.2   +8.0  +0.7 [-1.2, +2.6]              True  +15.2 [+12.8, +17.6]       +2.5 [+0.0, +4.9]         0.407   0.08
+   rand1     2.4   -3.8  +2.2 [+0.4, +3.9]              True  +14.6 [+12.2, +16.9]       +1.9 [-0.4, +4.2]         0.324   0.00
+   rand2     2.5   -3.7  +0.1 [-1.8, +1.9]              True  +14.5 [+12.1, +16.8]       +1.8 [-0.5, +4.1]         0.297   0.00
+   pop: by where the most relevant block lands: first third n=421 +0.5 [-2.0, +3.1] pts, changes 13 %; middle n=243 +1.2 [-2.1, +4.5] pts, changes 12 %; last third n=186 -0.1 [-4.3, +4.1] pts, changes 19 %
+   pop: a supporting block moved into the middle third: moved n=517 +0.2 [-2.3, +2.6] pts, changes 11 %; not moved n=333 +1.2 [-1.5, +3.9] pts, changes 18 %
+   best: by where the most relevant block lands: first third n=480 +1.2 [-1.0, +3.5] pts, changes 12 %; middle n=239 +0.9 [-2.8, +4.7] pts, changes 15 %; last third n=131 +2.3 [-2.3, +6.9] pts, changes 15 %
+   best: a supporting block moved into the middle third: moved n=532 +2.9 [+0.5, +5.4] pts, changes 12 %; not moved n=318 -1.4 [-3.9, +1.1] pts, changes 15 %
+   pin: by where the most relevant block lands: first third n=0; middle n=0; last third n=850 +0.7 [-1.2, +2.6] pts, changes 15 %
+   rand1: by where the most relevant block lands: first third n=348 +1.2 [-1.4, +3.8] pts, changes 13 %; middle n=253 +2.2 [-1.2, +5.7] pts, changes 15 %; last third n=249 +3.5 [+0.4, +6.7] pts, changes 17 %
+   rand1: a supporting block moved into the middle third: moved n=537 +2.5 [+0.2, +4.8] pts, changes 11 %; not moved n=313 +1.6 [-1.0, +4.1] pts, changes 21 %
+   PRIMARY best - app: acceptable (CI above -2 points): True; answer changes above the random-order floor: False; the order is free: True
+
+-- J hotpot: n=500, 10 blocks = 1397 tokens; F1 with the application's order 60.6, EM 46.8; its hit rate in the simulation 0.0 % of the block tokens
+   noise floor: two random orders disagree on the answer in +32.8 [+28.8, +37.0] % of the items
+   arm     hit %   gain  points vs app [95% CI]     above -2  answer changes % [95% CI]  minus floor                  KL copies
+   hash      0.0   +0.0  -7.2 [-10.6, -3.9]            False  +36.2 [+32.0, +40.4]       +3.4 [-1.6, +8.2]         1.531   0.00  PRIMARY
+   pop       0.0   +0.0  -7.2 [-10.6, -3.9]            False  +36.2 [+32.0, +40.4]       +3.4 [-1.6, +8.2]         1.531   1.00
+   best      0.0   +0.0  -7.2 [-10.6, -3.9]            False  +36.2 [+32.0, +40.4]       +3.4 [-1.6, +8.2]         1.531   1.00
+   pin       0.0   +0.0  -5.6 [-9.1, -2.2]             False  +35.8 [+31.6, +40.0]       +3.0 [-1.8, +8.0]         1.571   0.09
+   rand1     0.0   +0.0  -4.5 [-7.9, -1.1]             False  +35.2 [+31.0, +39.4]       +2.4 [-1.8, +6.6]         1.638   0.00
+   rand2     0.0   +0.0  -6.7 [-9.8, -3.5]             False  +34.4 [+30.2, +38.6]       +1.6 [-2.8, +6.0]         1.432   0.00
+   hash: by where the most relevant block lands: first third n=204 -3.9 [-9.1, +1.2] pts, changes 31 %; middle n=155 -9.7 [-15.6, -4.0] pts, changes 39 %; last third n=141 -9.3 [-16.2, -2.3] pts, changes 40 %
+   hash: a supporting block moved into the middle third: moved n=245 -8.2 [-13.1, -3.4] pts, changes 38 %; not moved n=255 -6.2 [-10.9, -1.6] pts, changes 35 %
+   pop: by where the most relevant block lands: first third n=204 -3.9 [-9.1, +1.2] pts, changes 31 %; middle n=155 -9.7 [-15.6, -4.0] pts, changes 39 %; last third n=141 -9.3 [-16.2, -2.3] pts, changes 40 %
+   pop: a supporting block moved into the middle third: moved n=245 -8.2 [-13.1, -3.4] pts, changes 38 %; not moved n=255 -6.2 [-10.9, -1.6] pts, changes 35 %
+   pin: by where the most relevant block lands: first third n=0; middle n=0; last third n=500 -5.6 [-9.1, -2.2] pts, changes 36 %
+   rand1: by where the most relevant block lands: first third n=199 -4.3 [-9.5, +0.8] pts, changes 34 %; middle n=154 -7.5 [-14.3, -0.9] pts, changes 37 %; last third n=147 -1.5 [-7.7, +4.7] pts, changes 35 %
+   rand1: a supporting block moved into the middle third: moved n=262 -5.8 [-10.8, -0.9] pts, changes 38 %; not moved n=238 -3.0 [-7.7, +1.7] pts, changes 32 %
+   PRIMARY hash - app: acceptable (CI above -2 points): False; answer changes above the random-order floor: False; the order is free: False
+
+-- J longbench: n=300, 9 blocks = 5600 tokens; F1 with the application's order 43.8, EM 34.0
+   noise floor: two random orders disagree on the answer in +39.7 [+34.3, +45.3] % of the items
+   arm     hit %   gain  points vs app [95% CI]     above -2  answer changes % [95% CI]  minus floor                  KL copies
+   hash                  -0.2 [-4.4, +3.9]             False  +39.3 [+34.0, +45.0]       -0.3 [-6.7, +6.0]         1.958   0.00  PRIMARY
+   rand1                 +1.1 [-3.4, +5.7]             False  +43.3 [+37.7, +49.0]       +3.7 [-2.0, +9.3]         2.078   0.01
+   rand2                 -2.9 [-7.2, +1.5]             False  +43.3 [+37.7, +49.0]       +3.7 [-2.0, +9.3]         1.894   0.01
+   PRIMARY hash - app: acceptable (CI above -2 points): False; answer changes above the random-order floor: False; the order is free: False
+
+-- J longbench (A's primary subset): n=253, 9 blocks = 5634 tokens; F1 with the application's order 45.5, EM 36.0
+   noise floor: two random orders disagree on the answer in +42.3 [+36.4, +48.2] % of the items
+   arm     hit %   gain  points vs app [95% CI]     above -2  answer changes % [95% CI]  minus floor                  KL copies
+   hash                  -0.1 [-4.9, +4.7]             False  +40.7 [+34.8, +46.6]       -1.6 [-8.7, +5.5]         2.178   0.00  PRIMARY
+   rand1                 +0.5 [-4.7, +5.7]             False  +46.6 [+40.3, +52.6]       +4.3 [-2.0, +10.7]        2.280   0.01
+   rand2                 -4.2 [-9.2, +0.7]             False  +46.6 [+40.7, +53.0]       +4.3 [-2.0, +10.7]        2.057   0.01
+   PRIMARY hash - app: acceptable (CI above -2 points): False; answer changes above the random-order floor: False; the order is free: False
+[main] answers with non-finite logits at any step (fp16 overflow): 0
+/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\|'
+  cells[i][c] = re.sub('\\\\\|', '|', cell)
+/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\_'
+  text = re.sub(r'_', '\_', text) # Escape underscores in display text
+[NbConvertApp] Converting notebook __script__.ipynb to html
+[NbConvertApp] Writing 1932268 bytes to __results__.html
