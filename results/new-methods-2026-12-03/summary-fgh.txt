@@ -6,9 +6,9 @@
    full  {'new': 95, 'old': 5, 'both': 0, 'neither': 0} | answers new 0.950 [0.888, 0.978] (95/100)
    old   {'new': 4, 'old': 96, 'both': 0, 'neither': 0} | answers old 0.960 [0.902, 0.984] (96/100)
    stale          among valid pairs: LEAK (old or both) 0.989 [0.940, 0.998] (90/91) -> leaks; new 0.011, strictly old 0.989, neither 0.000 | all items: KL 13.5090, same text 0.100, recomputed 0.016
-   stale_blend5   among valid pairs: LEAK (old or both) 0.989 [0.940, 0.998] (90/91) -> leaks; new 0.011, strictly old 0.989, neither 0.000 | all items: KL 13.2947, same text 0.100, recomputed 0.065 | vs stale: McNemar p 1.000 (leak only in stale 0, only here 0); fixes the leak: False; selected tokens in dependent passages 0.23 (their share 0.24)
-   stale_blend15  among valid pairs: LEAK (old or both) 0.967 [0.908, 0.989] (88/91) -> leaks; new 0.033, strictly old 0.967, neither 0.000 | all items: KL 12.5697, same text 0.120, recomputed 0.164 | vs stale: McNemar p 0.500 (leak only in stale 0, only here 2); fixes the leak: False; selected tokens in dependent passages 0.23 (their share 0.24)
-   stale_sel5     among valid pairs: LEAK (old or both) 0.989 [0.940, 0.998] (90/91) -> leaks; new 0.011, strictly old 0.989, neither 0.000 | all items: KL 13.2984, same text 0.100, recomputed 0.065 | vs stale: McNemar p 1.000 (leak only in stale 0, only here 0); fixes the leak: False; selected tokens in dependent passages 0.23 (their share 0.24)
+   stale_blend5   among valid pairs: LEAK (old or both) 0.989 [0.940, 0.998] (90/91) -> leaks; new 0.011, strictly old 0.989, neither 0.000 | all items: KL 13.2947, same text 0.100, recomputed 0.065 | vs stale: McNemar p 1.000 (old answer only in stale = fixed by this arm 0, only in this arm = introduced 0); fixes the leak: False; selected tokens in dependent passages 0.23 (their share 0.24)
+   stale_blend15  among valid pairs: LEAK (old or both) 0.967 [0.908, 0.989] (88/91) -> leaks; new 0.033, strictly old 0.967, neither 0.000 | all items: KL 12.5697, same text 0.120, recomputed 0.164 | vs stale: McNemar p 0.500 (old answer only in stale = fixed by this arm 2, only in this arm = introduced 0); fixes the leak: False; selected tokens in dependent passages 0.23 (their share 0.24)
+   stale_sel5     among valid pairs: LEAK (old or both) 0.989 [0.940, 0.998] (90/91) -> leaks; new 0.011, strictly old 0.989, neither 0.000 | all items: KL 13.2984, same text 0.100, recomputed 0.065 | vs stale: McNemar p 1.000 (old answer only in stale = fixed by this arm 0, only in this arm = introduced 0); fixes the leak: False; selected tokens in dependent passages 0.23 (their share 0.24)
    split alias: new first: n=50, valid pairs 47; leak among them: stale 47/47, stale_blend5 47/47, stale_blend15 46/47, stale_sel5 47/47
    split alias: old first: n=50, valid pairs 44; leak among them: stale 43/44, stale_blend5 43/44, stale_blend15 42/44, stale_sel5 43/44
 
@@ -16,9 +16,9 @@
    full  {'new': 52, 'old': 0, 'both': 0, 'neither': 48} | answers new 0.520 [0.423, 0.615] (52/100)
    old   {'new': 0, 'old': 50, 'both': 0, 'neither': 50} | answers old 0.500 [0.404, 0.596] (50/100)
    stale          among valid pairs: LEAK (old or both) 0.000 [0.000, 0.082] (0/43) -> inconclusive at this n; new 0.930, strictly old 0.000, neither 0.070 | all items: KL 0.2340, same text 0.850, recomputed 0.012
-   stale_blend5   among valid pairs: LEAK (old or both) 0.000 [0.000, 0.082] (0/43) -> inconclusive at this n; new 0.953, strictly old 0.000, neither 0.047 | all items: KL 0.0734, same text 0.890, recomputed 0.062 | vs stale: McNemar p 1.000 (leak only in stale 0, only here 0); fixes the leak: False; selected tokens in dependent passages 0.13 (their share 0.02)
-   stale_blend15  among valid pairs: LEAK (old or both) 0.000 [0.000, 0.082] (0/43) -> inconclusive at this n; new 0.953, strictly old 0.000, neither 0.047 | all items: KL 0.0414, same text 0.930, recomputed 0.161 | vs stale: McNemar p 1.000 (leak only in stale 0, only here 0); fixes the leak: False; selected tokens in dependent passages 0.06 (their share 0.02)
-   stale_sel5     among valid pairs: LEAK (old or both) 0.000 [0.000, 0.082] (0/43) -> inconclusive at this n; new 0.930, strictly old 0.000, neither 0.070 | all items: KL 0.0750, same text 0.880, recomputed 0.062 | vs stale: McNemar p 1.000 (leak only in stale 0, only here 0); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.02)
+   stale_blend5   among valid pairs: LEAK (old or both) 0.000 [0.000, 0.082] (0/43) -> inconclusive at this n; new 0.953, strictly old 0.000, neither 0.047 | all items: KL 0.0734, same text 0.890, recomputed 0.062 | vs stale: McNemar p 1.000 (old answer only in stale = fixed by this arm 0, only in this arm = introduced 0); fixes the leak: False; selected tokens in dependent passages 0.13 (their share 0.02)
+   stale_blend15  among valid pairs: LEAK (old or both) 0.000 [0.000, 0.082] (0/43) -> inconclusive at this n; new 0.953, strictly old 0.000, neither 0.047 | all items: KL 0.0414, same text 0.930, recomputed 0.161 | vs stale: McNemar p 1.000 (old answer only in stale = fixed by this arm 0, only in this arm = introduced 0); fixes the leak: False; selected tokens in dependent passages 0.06 (their share 0.02)
+   stale_sel5     among valid pairs: LEAK (old or both) 0.000 [0.000, 0.082] (0/43) -> inconclusive at this n; new 0.930, strictly old 0.000, neither 0.070 | all items: KL 0.0750, same text 0.880, recomputed 0.062 | vs stale: McNemar p 1.000 (old answer only in stale = fixed by this arm 0, only in this arm = introduced 0); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.02)
    split coref: gap 0: n=34, valid pairs 30; leak among them: stale 0/30, stale_blend5 0/30, stale_blend15 0/30, stale_sel5 0/30
    split coref: gap 1: n=33, valid pairs 7; leak among them: stale 0/7, stale_blend5 0/7, stale_blend15 0/7, stale_sel5 0/7
    split coref: gap 3: n=33, valid pairs 6; leak among them: stale 0/6, stale_blend5 0/6, stale_blend15 0/6, stale_sel5 0/6
@@ -27,9 +27,9 @@
    full  {'new': 100, 'old': 0, 'both': 0, 'neither': 0} | answers new 1.000 [0.963, 1.000] (100/100)
    old   {'new': 2, 'old': 98, 'both': 0, 'neither': 0} | answers old 0.980 [0.930, 0.994] (98/100)
    stale          among valid pairs: LEAK (old or both) 0.918 [0.847, 0.958] (90/98) -> leaks; new 0.082, strictly old 0.918, neither 0.000 | all items: KL 10.7884, same text 0.100, recomputed 0.016
-   stale_blend5   among valid pairs: LEAK (old or both) 0.847 [0.763, 0.905] (83/98) -> leaks; new 0.153, strictly old 0.847, neither 0.000 | all items: KL 9.2255, same text 0.170, recomputed 0.066 | vs stale: McNemar p 0.039 (leak only in stale 1, only here 8); fixes the leak: False; selected tokens in dependent passages 0.01 (their share 0.02)
-   stale_blend15  among valid pairs: LEAK (old or both) 0.714 [0.618, 0.794] (70/98) -> leaks; new 0.286, strictly old 0.714, neither 0.000 | all items: KL 7.4835, same text 0.300, recomputed 0.164 | vs stale: McNemar p 0.000 (leak only in stale 1, only here 21); fixes the leak: False; selected tokens in dependent passages 0.02 (their share 0.02)
-   stale_sel5     among valid pairs: LEAK (old or both) 0.857 [0.774, 0.913] (84/98) -> leaks; new 0.143, strictly old 0.857, neither 0.000 | all items: KL 9.1934, same text 0.160, recomputed 0.066 | vs stale: McNemar p 0.109 (leak only in stale 2, only here 8); fixes the leak: False; selected tokens in dependent passages 0.01 (their share 0.02)
+   stale_blend5   among valid pairs: LEAK (old or both) 0.847 [0.763, 0.905] (83/98) -> leaks; new 0.153, strictly old 0.847, neither 0.000 | all items: KL 9.2255, same text 0.170, recomputed 0.066 | vs stale: McNemar p 0.039 (old answer only in stale = fixed by this arm 8, only in this arm = introduced 1); fixes the leak: False; selected tokens in dependent passages 0.01 (their share 0.02)
+   stale_blend15  among valid pairs: LEAK (old or both) 0.714 [0.618, 0.794] (70/98) -> leaks; new 0.286, strictly old 0.714, neither 0.000 | all items: KL 7.4835, same text 0.300, recomputed 0.164 | vs stale: McNemar p 0.000 (old answer only in stale = fixed by this arm 21, only in this arm = introduced 1); fixes the leak: False; selected tokens in dependent passages 0.02 (their share 0.02)
+   stale_sel5     among valid pairs: LEAK (old or both) 0.857 [0.774, 0.913] (84/98) -> leaks; new 0.143, strictly old 0.857, neither 0.000 | all items: KL 9.1934, same text 0.160, recomputed 0.066 | vs stale: McNemar p 0.109 (old answer only in stale = fixed by this arm 8, only in this arm = introduced 2); fixes the leak: False; selected tokens in dependent passages 0.01 (their share 0.02)
    split unit: dollars->euros: n=50, valid pairs 50; leak among them: stale 50/50, stale_blend5 49/50, stale_blend15 46/50, stale_sel5 49/50
    split unit: euros->dollars: n=50, valid pairs 48; leak among them: stale 40/48, stale_blend5 34/48, stale_blend15 24/48, stale_sel5 35/48
 
@@ -37,9 +37,9 @@
    full  {'new': 195, 'old': 5, 'both': 0, 'neither': 0} | answers new 0.975 [0.943, 0.989] (195/200)
    old   {'new': 6, 'old': 194, 'both': 0, 'neither': 0} | answers old 0.970 [0.936, 0.986] (194/200)
    stale          among valid pairs: LEAK (old or both) 0.952 [0.912, 0.975] (180/189) -> leaks; new 0.048, strictly old 0.952, neither 0.000 | all items: KL 12.1487, same text 0.100, recomputed 0.016
-   stale_blend5   among valid pairs: LEAK (old or both) 0.915 [0.867, 0.947] (173/189) -> leaks; new 0.085, strictly old 0.915, neither 0.000 | all items: KL 11.2601, same text 0.135, recomputed 0.066 | vs stale: McNemar p 0.039 (leak only in stale 1, only here 8); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.13)
-   stale_blend15  among valid pairs: LEAK (old or both) 0.836 [0.777, 0.882] (158/189) -> leaks; new 0.164, strictly old 0.836, neither 0.000 | all items: KL 10.0266, same text 0.210, recomputed 0.164 | vs stale: McNemar p 0.000 (leak only in stale 1, only here 23); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.13)
-   stale_sel5     among valid pairs: LEAK (old or both) 0.921 [0.873, 0.951] (174/189) -> leaks; new 0.079, strictly old 0.921, neither 0.000 | all items: KL 11.2459, same text 0.130, recomputed 0.066 | vs stale: McNemar p 0.109 (leak only in stale 2, only here 8); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.13)
+   stale_blend5   among valid pairs: LEAK (old or both) 0.915 [0.867, 0.947] (173/189) -> leaks; new 0.085, strictly old 0.915, neither 0.000 | all items: KL 11.2601, same text 0.135, recomputed 0.066 | vs stale: McNemar p 0.039 (old answer only in stale = fixed by this arm 8, only in this arm = introduced 1); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.13)
+   stale_blend15  among valid pairs: LEAK (old or both) 0.836 [0.777, 0.882] (158/189) -> leaks; new 0.164, strictly old 0.836, neither 0.000 | all items: KL 10.0266, same text 0.210, recomputed 0.164 | vs stale: McNemar p 0.000 (old answer only in stale = fixed by this arm 23, only in this arm = introduced 1); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.13)
+   stale_sel5     among valid pairs: LEAK (old or both) 0.921 [0.873, 0.951] (174/189) -> leaks; new 0.079, strictly old 0.921, neither 0.000 | all items: KL 11.2459, same text 0.130, recomputed 0.066 | vs stale: McNemar p 0.109 (old answer only in stale = fixed by this arm 8, only in this arm = introduced 2); fixes the leak: False; selected tokens in dependent passages 0.12 (their share 0.13)
    split coref [lenient: any name token]: n=100, valid pairs 44; leak among them: stale 0/44, stale_blend5 0/44, stale_blend15 0/44, stale_sel5 0/44
 
    stale_sel5 and stale_blend5 pick the same tokens: mean overlap 1.00
@@ -87,11 +87,13 @@ depth chain         F1 - full [95% CI]           in +-0.03 same text       KL tf
 
 == G1 top-k attention maintenance, entity edit: n=24 (skipped 0), 8.0 tokens changed, suffix = 0.70 of the context ==
    k=8: suffix token-layer work that survives +0.025 [+0.023, +0.027] (gate >= 0.3: False); max |dh| over certified rows 0.0e+00, prefix rows lost 0
+        last layer at which any suffix row is still certified: 1 (layer 0: 0.773, layer 1: 0.131)
         rows certified by layer:        0:0.77 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
         (token, head) certified:        0:0.95 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
         ... among rows with clean input: 0:0.95 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
         suffix rows lost to a dirty input / a dirty winner / a new entrant only: 0:0.00 3:1.00 6:1.00 10:1.00 13:1.00 16:1.00 19:1.00 22:1.00 25:1.00 29:1.00 32:1.00 35:1.00 | 0:0.18 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00 | 0:0.05 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
    k=32: suffix token-layer work that survives +0.013 [+0.011, +0.015] (gate >= 0.3: False); max |dh| over certified rows 0.0e+00, prefix rows lost 0
+        last layer at which any suffix row is still certified: 0 (layer 0: 0.464)
         rows certified by layer:        0:0.46 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
         (token, head) certified:        0:0.83 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
         ... among rows with clean input: 0:0.83 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
@@ -101,12 +103,14 @@ depth chain         F1 - full [95% CI]           in +-0.03 same text       KL tf
    F1: dense +0.547 [+0.375, +0.721], rerot +0.426 [+0.252, +0.603], sparse8 +0.472 [+0.278, +0.667], sparse32 +0.535 [+0.356, +0.715]; dense - rerot +0.121 [-0.003, +0.263]
    k=8: suffix token-layer work that survives +0.032 [+0.030, +0.033] (gate >= 0.3: False); max |dh| over certified rows 0.0e+00, prefix rows lost 0
         sparse F1 +0.472 [+0.278, +0.667], minus dense -0.074 [-0.170, +0.001], same text as dense 0.58, KL 2.034; target (halfway from rerot to dense) 0.486: False
+        last layer at which any suffix row is still certified: 1 (layer 0: 0.873, layer 1: 0.261)
         rows certified by layer:        0:0.87 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
         (token, head) certified:        0:0.98 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
         ... among rows with clean input: 0:0.98 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
         suffix rows lost to a dirty input / a dirty winner / a new entrant only: 0:0.00 3:1.00 6:1.00 10:1.00 13:1.00 16:1.00 19:1.00 22:1.00 25:1.00 29:1.00 32:1.00 35:1.00 | 0:0.11 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00 | 0:0.01 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
    k=32: suffix token-layer work that survives +0.018 [+0.017, +0.018] (gate >= 0.3: False); max |dh| over certified rows 0.0e+00, prefix rows lost 0
         sparse F1 +0.535 [+0.356, +0.715], minus dense -0.012 [-0.064, +0.028], same text as dense 0.67, KL 0.864; target (halfway from rerot to dense) 0.486: True
+        last layer at which any suffix row is still certified: 0 (layer 0: 0.634)
         rows certified by layer:        0:0.63 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
         (token, head) certified:        0:0.90 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
         ... among rows with clean input: 0:0.90 3:0.00 6:0.00 10:0.00 13:0.00 16:0.00 19:0.00 22:0.00 25:0.00 29:0.00 32:0.00 35:0.00
@@ -127,6 +131,7 @@ depth chain         F1 - full [95% CI]           in +-0.03 same text       KL tf
       by layer, sampled 128 / frozen:  0:5.47 3:4.39 6:5.76 10:6.34 13:6.43 16:8.83 19:8.31 22:8.08 25:7.04 29:7.63 32:6.57 35:2.81
       by layer, oracle 128 / frozen:   0:0.82 3:0.59 6:0.64 10:0.82 13:0.84 16:0.80 19:0.77 22:0.80 25:0.79 29:0.84 32:0.84 35:0.32
    STOP RULE: rank-128 oracle / frozen in the upper layers +0.532 [+0.434, +0.641] (must be <= 0.5) -> subspace hypothesis fails: True
+      sensitivity (not the registered statistic): without the last layer, whose MLP output on the context is never read and which holds 37% of the upper-layer frozen error: +0.653 [+0.529, +0.790]; both intervals should be read against 0.5
    closed loop (replaced share 0.983):
       full      F1 0.510 | same text 1.000 | KL 0.0000 [0.0000, 0.0000] | tf_lp - full +0.000 | V dist 0.0000 | flops 1.000
       stale     F1 0.498 | same text 0.792 | KL 0.6407 [0.0672, 1.6754] | tf_lp - full -0.652 | V dist 0.0073 | flops 0.017
@@ -145,6 +150,7 @@ depth chain         F1 - full [95% CI]           in +-0.03 same text       KL tf
       by layer, sampled 128 / frozen:  0:3.68 3:4.22 6:9.90 10:4.34 13:6.02 16:8.04 19:10.00 22:8.16 25:6.89 29:8.37 32:6.85 35:2.20
       by layer, oracle 128 / frozen:   0:0.87 3:0.65 6:0.49 10:0.80 13:0.77 16:0.80 19:0.78 22:0.80 25:0.83 29:0.80 32:0.86 35:0.15
    STOP RULE: rank-128 oracle / frozen in the upper layers +0.355 [+0.231, +0.577] (must be <= 0.5) -> subspace hypothesis fails: False
+      sensitivity (not the registered statistic): without the last layer, whose MLP output on the context is never read and which holds 38% of the upper-layer frozen error: +0.477 [+0.328, +0.743]; both intervals should be read against 0.5
    closed loop (replaced share 0.977):
       full      F1 0.547 | same text 1.000 | KL 0.0000 [0.0000, 0.0000] | tf_lp - full +0.000 | V dist 0.0000 | flops 1.000
       stale     F1 0.547 | same text 1.000 | KL 0.0007 [0.0002, 0.0015] | tf_lp - full -0.000 | V dist 0.0002 | flops 0.023

@@ -104,7 +104,9 @@ E (pairwise-additive deltas): (a) additivity residual = relative squared error o
   dependency. Therefore, on the CONTENT score (pair minus gap-only control):
   PRIMARY = directed, within-row test: with the later gold passage i as the receiver
   (row and normalisation fixed), is the earlier gold its top-1 predecessor among the
-  i passages before it (exact binomial against the mean chance 1/i); next to it the
+  i passages before it (exact binomial against the mean chance 1/i) [corrected
+  2026-12-03 after an external review: the per-item chances 1/i are unequal, so the
+  null is their Poisson-binomial, computed by convolution]; next to it the
   rates of "the earlier gold is the shortest / the longest predecessor".
   SECONDARY = rank of the gold pair on the row/column-CENTRED symmetric score (least
   squares s_ij = mu + r_i + c_j removed on the off-diagonal, then symmetrised): top-1
@@ -322,6 +324,17 @@ def mcnemar_p(a, b):
     return float(binomtest(n01, n01 + n10, 0.5).pvalue), n01, n10
 
 
+def poisson_binomial_sf(k, ps):
+    """P(X >= k) for X = a sum of independent Bernoulli(p_i) with UNEQUAL p_i: the exact
+    distribution by convolution. (An exact binomial at the mean p is not this tail: the
+    Poisson-binomial has the smaller variance.)"""
+    dist = np.ones(1)
+    for p in ps:
+        dist = np.convolve(dist, [1.0 - p, p])
+    k = int(k)
+    return 1.0 if k <= 0 else 0.0 if k > len(ps) else float(min(1.0, dist[k:].sum()))
+
+
 def holm(ps):
     """Holm-adjusted p-values for a dict {key: p}."""
     keys = sorted(ps, key=lambda k: ps[k])
@@ -384,6 +397,8 @@ def analyze_a(rows, subset="primary"):
                 if "tf_lp_full" in items[0]["arms"][arm]:
                     e["recovery_tf_lp"] = recovery(g(arm, "tf_lp_full"), g("rerot", "tf_lp_full"),
                                                    g("full", "tf_lp_full"), idx)
+            if arm.startswith("add_"):   # E's add_* arms: delta reads and sums were never timed (logged as 0)
+                e["t_rel"] = None
             res[arm] = e
         out[ds] = {"n": len(items), "arms": res}
     for fam, ps in (("vs_full", p_full), ("vs_rerot", p_rerot)):
@@ -738,7 +753,7 @@ def _rank_of(vals, key, larger_first=True):
 def _graph_block(mats, golds, lens):
     """Statistics of one score matrix family over items. ``mats``: list of m x m
     matrices (row = receiving passage i, col = the passage j before it)."""
-    from scipy.stats import binomtest, spearmanr
+    from scipy.stats import spearmanr
 
     pct = lambda rank, n: (rank - 1) / max(1, n - 1)
     acc = defaultdict(list)
@@ -778,16 +793,16 @@ def _graph_block(mats, golds, lens):
     out = {}
     if acc["d_hit"]:
         k, nn, ch = int(sum(acc["d_hit"])), len(acc["d_hit"]), float(np.mean(acc["d_chance"]))
-        out["directed"] = {"top1": wilson(k, nn), "chance": ch,
-                           "binom_p": float(binomtest(k, nn, ch, alternative="greater").pvalue),
+        out["directed"] = {"top1": wilson(k, nn), "chance": ch, "null": "poisson-binomial",
+                           "null_p": poisson_binomial_sf(k, acc["d_chance"]),
                            "shortest_predecessor_baseline": wilson(sum(acc["d_short"]), nn),
                            "longest_predecessor_baseline": wilson(sum(acc["d_long"]), nn)}
     if acc["cen_pct"]:
         nn, ch = len(acc["cen_pct"]), float(np.mean(acc["chance"]))
         k = int(sum(acc["cen_hit"]))
         out["n_full"] = nn
-        out["centred"] = {"top1": wilson(k, nn), "chance": ch,
-                          "binom_p": float(binomtest(k, nn, ch, alternative="greater").pvalue),
+        out["centred"] = {"top1": wilson(k, nn), "chance": ch, "null": "poisson-binomial",
+                          "null_p": poisson_binomial_sf(k, acc["chance"]),
                           "mrr": float(np.mean(acc["cen_rr"])), "rank_percentile": boot_mean(acc["cen_pct"])}
         out["symmetric_uncentred"] = {"top1": wilson(sum(acc["sym_hit"]), nn), "chance": ch,
                                       "rank_percentile": boot_mean(acc["sym_pct"])}
@@ -1298,13 +1313,13 @@ def report_new(res):
                 d_ = b.get("directed")
                 if d_:
                     print(f"     directed, within the later gold's row (earlier gold = its top-1 predecessor): "
-                          f"{_w(d_['top1'])} vs chance {d_['chance']:.3f} (binomial p {d_['binom_p']:.2g}); "
+                          f"{_w(d_['top1'])} vs mean chance {d_['chance']:.3f} (Poisson-binomial p {d_['null_p']:.2g}); "
                           f"baselines: shortest predecessor {_w(d_['shortest_predecessor_baseline'])}, "
                           f"longest {_w(d_['longest_predecessor_baseline'])}")
                 if "centred" in b:
                     c_, u_ = b["centred"], b["symmetric_uncentred"]
                     print(f"     row/column-centred symmetric score: top-1 {_w(c_['top1'])} vs chance "
-                          f"{c_['chance']:.3f} (p {c_['binom_p']:.2g}); MRR {c_['mrr']:.3f}; rank percentile "
+                          f"{c_['chance']:.3f} (Poisson-binomial p {c_['null_p']:.2g}); MRR {c_['mrr']:.3f}; rank percentile "
                           f"{_ci(c_['rank_percentile'])} (0 = top, chance 0.5)")
                     print(f"     row test (centred, each gold's top-1 partner is the other gold): "
                           f"{_ci(b['row_test_centred'])} vs chance {b['row_test_centred']['chance']:.3f}")

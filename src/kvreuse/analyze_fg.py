@@ -250,8 +250,9 @@ def _f1_group(items, field="label"):
         a["band"] = band(a["leak"])
         if arm != "stale":
             leak = [it["arms"][arm][field] in ("old", "both") for it in valid]
+            # mcnemar_p(a, b) returns (p, b only, a only)
             p, only_arm, only_stale = AN.mcnemar_p(stale_leak, leak) if valid else (float("nan"), 0, 0)
-            a["vs_stale"] = {"mcnemar_p": p, "leak_only_stale": only_arm, "leak_only_arm": only_stale}
+            a["vs_stale"] = {"mcnemar_p": p, "leak_only_stale": only_stale, "leak_only_arm": only_arm}
             sid = [it["arms"][arm].get("sel_in_dep") for it in items]
             sid = [x for x in sid if x is not None]
             a["sel_in_dep"] = float(np.mean(sid)) if sid else None
@@ -423,6 +424,8 @@ def analyze_g1(rows):
                   "lost_challenger_by_layer": lost("lost_challenger"),
                   "verify_max_diff": float(max(max(x["verify_max_diff"]) for x in s)),
                   "prefix_rows_dirty": int(sum(x["prefix_rows_dirty"] for x in s)), "n_layers": L}
+            alive = [l for l, x in enumerate(ke["row_clean_by_layer"]) if x > 0]
+            ke["last_certified_layer"] = alive[-1] if alive else None
             ke["work_gate"] = bool(ke["work_saved"]["mean"] >= WORK_GATE)
             arm = f"sparse{k}"
             if items[0]["arms"] and arm in items[0]["arms"]:
@@ -462,11 +465,14 @@ def analyze_g2(rows):
             cell = lambda it, li: it["open_loop"][li]["by"][grp]
             tot = lambda f, layers: [sum(f(cell(it, li)) for li in layers) for it in items]
             ge = {"layers": [], "upper": {}, "all": {}}
-            for name, layers in (("upper", up), ("all", list(range(L)))):
+            for name, layers in (("upper", up), ("upper_excl_last", up[:-1]), ("all", list(range(L)))):
                 fz, nm = tot(lambda c: c["frozen"], layers), tot(lambda c: c["norm"], layers)
-                ge[name] = {"frozen_over_norm": _ratio_boot(fz, nm, idx),
+                ge[name] = {"layers": [layers[0], layers[-1]] if layers else [],
+                            "frozen_over_norm": _ratio_boot(fz, nm, idx),
                             "recon_over_frozen": {r: _ratio_boot(tot(lambda c: c["recon"][r], layers), fz, idx) for r in ranks},
                             "oracle_over_frozen": {r: _ratio_boot(tot(lambda c: c["oracle"][r], layers), fz, idx) for r in ranks}}
+            ge["last_layer_share_of_upper_frozen"] = sum(tot(lambda c: c["frozen"], [L - 1])) / max(
+                sum(tot(lambda c: c["frozen"], up)), 1e-300)
             for li in range(L):
                 fz = sum(cell(it, li)["frozen"] for it in items)
                 ge["layers"].append({"frozen_over_norm": fz / max(sum(cell(it, li)["norm"] for it in items), 1e-300),
@@ -475,7 +481,12 @@ def analyze_g2(rows):
             e["groups"][grp] = ge
         top = ranks[-1]
         orc = e["groups"]["post"]["upper"]["oracle_over_frozen"][top]
-        e["stop_rule"] = {"rank": top, "oracle_over_frozen_upper": orc, "subspace_fails": bool(not orc["mean"] <= ORACLE_GATE)}
+        # Sensitivity, disclosed after an external review (2026-12-03), NOT the registered statistic:
+        # the last layer's MLP output on context tokens is never read (K/V are written before it and
+        # the question is computed separately), yet it weighs heavily in the upper-layer sum.
+        e["stop_rule"] = {"rank": top, "oracle_over_frozen_upper": orc, "subspace_fails": bool(not orc["mean"] <= ORACLE_GATE),
+                          "sensitivity_excl_last_layer": e["groups"]["post"]["upper_excl_last"]["oracle_over_frozen"][top],
+                          "last_layer_share_of_upper_frozen": e["groups"]["post"]["last_layer_share_of_upper_frozen"]}
         arms = {}
         for a in items[0]["arms"]:
             g = lambda f: np.array([float(it["arms"][a][f]) for it in items])
@@ -537,8 +548,8 @@ def report_f(f):
                         f"{a['same_text']:.3f}, recomputed {a['frac_recomputed']:.3f}")
                 if "vs_stale" in a:
                     v = a["vs_stale"]
-                    line += (f" | vs stale: McNemar p {v['mcnemar_p']:.3f} (leak only in stale {v['leak_only_stale']}, "
-                             f"only here {v['leak_only_arm']}); fixes the leak: {a.get('fixes_leak')}")
+                    line += (f" | vs stale: McNemar p {v['mcnemar_p']:.3f} (old answer only in stale = fixed by this arm "
+                             f"{v['leak_only_stale']}, only in this arm = introduced {v['leak_only_arm']}); fixes the leak: {a.get('fixes_leak')}")
                     if a.get("sel_in_dep") is not None:
                         line += f"; selected tokens in dependent passages {a['sel_in_dep']:.2f} (their share {d['dep_share']:.2f})"
                 print(line)
@@ -603,6 +614,10 @@ def report_g(g):
                 print(f"        sparse F1 {ci(v['f1'])}, minus dense {ci(v['f1_minus_dense'])}, same text as dense "
                       f"{v['same_text']:.2f}, KL {v['kl_dense']:.3f}; target ({v['f1_rule']}) {v['f1_target']:.3f}: "
                       f"{v['f1_gate']}")
+            lc = v["last_certified_layer"]
+            print("        last layer at which any suffix row is still certified: "
+                  + ("none" if lc is None else f"{lc} (" + ", ".join(
+                      f"layer {l}: {v['row_clean_by_layer'][l]:.3f}" for l in range(lc + 1)) + ")"))
             print("        rows certified by layer:        " + _layers(v["row_clean_by_layer"]))
             print("        (token, head) certified:        " + _layers(v["head_ok_by_layer"]))
             print("        ... among rows with clean input: " + _layers(v["head_ok_clean_by_layer"]))
@@ -633,6 +648,9 @@ def report_g(g):
         s = e["stop_rule"]
         print(f"   STOP RULE: rank-{s['rank']} oracle / frozen in the upper layers {ci(s['oracle_over_frozen_upper'])} "
               f"(must be <= {ORACLE_GATE}) -> subspace hypothesis fails: {s['subspace_fails']}")
+        print(f"      sensitivity (not the registered statistic): without the last layer, whose MLP output on the "
+              f"context is never read and which holds {s['last_layer_share_of_upper_frozen']:.0%} of the upper-layer "
+              f"frozen error: {ci(s['sensitivity_excl_last_layer'])}; both intervals should be read against 0.5")
         print(f"   closed loop (replaced share {e['replaced_share']:.3f}):")
         for a, v in e["arms"].items():
             print(f"      {a:9s} F1 {v['f1']['mean']:.3f} | same text {v['same_text']['mean']:.3f} | KL "

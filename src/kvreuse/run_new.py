@@ -135,7 +135,10 @@ def e_builder(mw, parts, matrix=False, tg=False):
                                          variants=E_ADJ_CACHES)
             state["tg"] = (M.additive_kv(mw, parts, enc, true_cache=full_ctx.cache, gap="true", variants=())
                            if tg else None)
-        return A.Ctx(state["adj"].caches.pop(arm[4:]), 0.0, 0, 0.0, [])
+        # The online work of an add_* arm (reading, re-rotating and summing the deltas) happens
+        # inside additive_kv together with the offline pair encodes and is NOT timed: its
+        # context time is unknown, not zero (it was logged as 0.0 until 2026-12-03).
+        return A.Ctx(state["adj"].caches.pop(arm[4:]), float("nan"), 0, 0.0, [])
 
     def finish():
         if "adj" not in state:

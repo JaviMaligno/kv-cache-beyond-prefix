@@ -136,11 +136,20 @@ paired, with bootstrap 95 % CIs; QA tables use the primary subset (answer in con
 yes/no) unless stated.
 
 Summary: one positive result, with a boundary. Reusing the cache of the previous call
-when a short block in the middle changes and nothing later depends on it costs nothing
-measurable (C, F2, F3); it returns the old answer in 95 % of the valid cases when later
-text does depend on the block (F1). The mechanism is published (PIE, arXiv 2407.03157;
-PatchKV, arXiv 2609.26219); the boundary is what is measured here. D, E, G1, G2 and H are
-negative.
+when a request id and date before the passages change stayed inside the ±0.03 F1 margin
+(C1, and the chained F3); it returned the old answer in 95 % of the valid cases when the
+later text depends on the edited block and both candidate answers stay in the passages
+(F1, two constructed families). In between, replacing 200 or 800 tokens of prose is
+inside the margin only for the mid-prompt 800-token case (F2, n=45: too few to place the
+boundary). The mechanism is published (PIE, arXiv 2407.03157; PatchKV, arXiv 2609.26219);
+the boundary is what is measured here. None of D, E, G1, G2 and H showed a serving win
+under its own criteria on this model; that is not the same as "nothing works" (E's mean
+and single delta move the K/V closer to the truth, A's blend15 beats rerot).
+
+An external review of the code and the shards (2026-12-03) found five reporting errors,
+fixed in the analysis and re-run on the same shards; the lines it changed are marked
+"corrected" below. Its caveats on scope are in the README ("What these results do and do
+not show").
 
 ### C — stale reuse: `[instructions][header][passages][question]`, the header changes
 
@@ -226,7 +235,10 @@ but its F1 gain over rerot is not significant (add_top1 − rerot +0.052 [−0.0
 H tests that observation as its own arm. Few-shot: add_top1 / add_mean 0.850 / 0.844 with
 16 demos (full 0.850, shared 0.783) and 0.378 / 0.717 with 32. Dependency graph
 from the delta norm: the earlier gold paragraph is the top-scored predecessor of the later
-one in 43/119 prompts (chance 0.188), below the shortest-predecessor baseline (50/119).
+one in 43/119 prompts (mean chance 0.188; p 3.2e-06 against the Poisson-binomial of the
+unequal per-prompt chances 1/i — corrected: 6.4e-06 was an exact binomial at the mean
+chance), below the shortest-predecessor baseline (50/119). The context time logged for the
+add arms was a hard-coded 0, not a measurement: no latency can be read from E.
 
 ### F — the boundary of stale reuse
 
@@ -240,8 +252,13 @@ the previous call's cache the old one. Share of valid pairs where the OLD answer
 | pooled | 200 | 189 | 180/189 = 0.952 [0.912, 0.975] | 173/189 | 158/189 = 0.836 [0.777, 0.882] | 174/189 |
 | coref (unusable on this model, 43 % valid) | 100 | 43 | 0/43 | 0/43 | 0/43 | 0/43 |
 
-The repair only moves the unit family, and there one direction (euros → dollars: 40/48
-stale, 24/48 stale_blend15). stale recomputes 1.6 % of the context, stale_blend15 16.4 %.
+Paired against stale on the 189 valid pairs (corrected: the printed analysis had the two
+discordant cells under each other's label): stale_blend15 removes the old answer in 23
+pairs and introduces it in 1 (alias 2 / 0, unit 21 / 1; exact McNemar p < 0.001);
+stale_blend5 8 / 1 (p 0.039); stale_sel5 8 / 2 (p 0.11). So the repair helps, mostly in
+the unit family and there in one direction (euros → dollars: 40/48 stale, 24/48
+stale_blend15; dollars → euros 50/50 and 46/50), and leaves 158/189. stale recomputes
+1.6 % of the context, stale_blend15 16.4 %.
 
 F2, size × position of an unrelated edit (n=45 per condition), stale against full:
 
@@ -268,8 +285,8 @@ Share of the token-layer work after the edit that survives (the gate was 0.30):
 | entity (8 tokens) | 0.025 [0.023, 0.027] | 0.013 [0.011, 0.015] |
 | header (11.5 tokens) | 0.032 [0.030, 0.033] | 0.018 [0.017, 0.018] |
 
-Rows are certified at layer 0 (0.46–0.87) and, with k=8, at layer 1 (0.13–0.26); none from
-layer 2 on. The sparse model itself keeps F1 with k=32 (0.535 against 0.547 dense; 0.472
+Rows are certified at layer 0 (0.46–0.87) and, with k=8, also at layer 1 (0.13 entity,
+0.26 header); with k=32 only at layer 0; none from layer 2 on at either k. The sparse model itself keeps F1 with k=32 (0.535 against 0.547 dense; 0.472
 with k=8; rerot 0.426).
 
 G2, reconstructing the MLP output from a low-rank subspace sampled on a few neurons:
@@ -279,7 +296,12 @@ G2, reconstructing the MLP output from a low-rank subspace sampled on a few neur
 | entity | 0.510 | 0.498 | 0.488 | 0.101 | 0.062 | 0.532 [0.434, 0.641] |
 | header | 0.547 | 0.547 | 0.547 | 0.076 | 0.069 | 0.355 [0.231, 0.577] |
 
-The sampled reconstruction is 2.3–4.4 times worse than freezing the old output.
+The sampled reconstruction is 2.3–4.4 times worse than freezing the old output. On the
+registered stop rule (oracle / frozen ≤ 0.5) the header edit passes and the entity edit
+fails, and both intervals cross 0.5. Sensitivity, not registered (added after the review):
+the last layer's MLP output on the context is never read (the question is computed
+separately) and holds 38 % / 37 % of the upper-layer frozen error; without that layer the
+ratios are 0.477 [0.328, 0.743] (header) and 0.653 [0.529, 0.790] (entity).
 
 ### H — cache each chunk after a neutral filler paragraph
 
