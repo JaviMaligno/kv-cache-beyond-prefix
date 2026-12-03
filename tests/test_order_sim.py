@@ -62,10 +62,11 @@ def test_s3_best_path_against_greedy():
     # cache: [3] used three times (many hits, no continuation), then [0, 1, 2] once
     warm = [[3], [3], [3], [0, 1, 2]]
     req = [3, 0, 1, 2]
-    for policy, want_first, want_hit in (("trie_best", [0, 1, 2], 60), ("trie_greedy", [3], 40)):
+    for policy, n_first, want_hit in (("trie_best", 3, 60), ("trie_greedy", 1, 40)):
         orders = []
         hits = S.run_policy(policy, warm + [req], TOK, HK, orders_out=orders, top="last")
-        assert orders[-1][: len(want_first)] == want_first, policy
+        # the policy also chose how the warm-up requests were served: the path it follows is that one
+        assert orders[-1][:n_first] == (orders[3] if n_first == 3 else [3]), policy
         assert hits[-1] == want_hit, policy
     assert sorted(orders[-1]) == [0, 1, 2, 3]
 

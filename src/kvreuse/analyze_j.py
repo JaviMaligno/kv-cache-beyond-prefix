@@ -94,3 +94,120 @@ where it is defined, next to it).
 """
 
 from __future__ import annotations
+
+import numpy as np
+
+from . import analyze as AN
+
+MARGIN_J = 0.02          # an arm is acceptable iff the CI of (arm - app) lies above -2 points
+BUCKETS = ("first third", "middle", "last third")
+
+
+def _bucket(pos, n):
+    return 0 if 3 * pos < n else 2 if 3 * pos >= 2 * n else 1
+
+
+def _setting(items, setting, hit):
+    from .data_j import J_ARMS, J_PRIMARY
+
+    fewshot = setting.startswith("fewshot")
+    score = "correct" if fewshot else "f1"
+    answer = "label" if fewshot else "pred"
+    idx = AN._idx(len(items))
+    g = lambda a, f: np.array([float(it["arms"][a][f]) for it in items])
+    diff_ans = lambda a, b: np.array([float(it["arms"][a][answer] != it["arms"][b][answer]) for it in items])
+    arms = [a for a in J_ARMS if a in items[0]["arms"]]
+    floor = diff_ans("rand1", "rand2")
+    out = {"n": len(items), "score": "accuracy (strict)" if fewshot else "F1", "primary": J_PRIMARY[setting],
+           "app": {"score": float(g("app", score).mean()), **({} if fewshot else {"em": float(g("app", "em").mean())})},
+           "flip_floor": AN.boot_mean(floor, idx), "arms": {},
+           "blocks": float(np.mean([it["n_blocks"] for it in items])),
+           "block_tokens": float(np.mean([it["block_tokens"] for it in items]))}
+    for arm in arms:
+        if arm == "app":
+            continue
+        d = g(arm, score) - g("app", score)
+        fl = diff_ans(arm, "app")
+        e = {"score": float(g(arm, score).mean()), "vs_app": AN.boot_mean(d, idx),
+             "flip": AN.boot_mean(fl, idx), "flip_minus_floor": AN.boot_mean(fl - floor, idx),
+             "kl_app": float(g(arm, "kl_app").mean()),
+             "copied": float(np.mean([it["arms"][arm]["same_order_as"] is not None for it in items])),
+             "same_order_as_app": float(np.mean([it["orders"][arm] == it["orders"]["app"] for it in items]))}
+        e["acceptable"] = bool(e["vs_app"]["lo"] > -MARGIN_J)
+        e["flip_above_floor"] = bool(e["flip_minus_floor"]["lo"] > 0)
+        if not fewshot:
+            e["em_vs_app"] = AN.boot_mean(g(arm, "em") - g("app", "em"), idx)
+        if hit:
+            e["hit"] = hit[arm]["eval"]
+            e["hit_trace"] = hit[arm]["trace"]
+            e["hit_gain"] = hit[arm]["eval"] - hit["app"]["eval"]
+        if "pos_top" in items[0]["arms"][arm]:
+            by = {}
+            for b in range(3):
+                sel = [i for i, it in enumerate(items) if _bucket(it["arms"][arm]["pos_top"], it["n_blocks"]) == b]
+                by[BUCKETS[b]] = {"n": len(sel), **({"vs_app": AN.boot_mean(d[sel]), "flip": float(fl[sel].mean())} if sel else {})}
+            e["by_top_position"] = by
+        if "moved_mid" in items[0]["arms"][arm]:
+            mv = np.array([bool(it["arms"][arm]["moved_mid"]) for it in items])
+            e["by_support_moved_to_middle"] = {
+                name: {"n": int(m.sum()), **({"vs_app": AN.boot_mean(d[m]), "flip": float(fl[m].mean())} if m.any() else {})}
+                for name, m in (("moved", mv), ("not moved", ~mv))}
+        out["arms"][arm] = e
+    p = out["arms"][out["primary"]]
+    out["verdict"] = {"arm": out["primary"], "acceptable": p["acceptable"], "flip_above_floor": p["flip_above_floor"],
+                      "free": bool(p["acceptable"] and not p["flip_above_floor"])}
+    if hit:
+        out["app"]["hit"] = hit["app"]["eval"]
+        out["app"]["hit_trace"] = hit["app"]["trace"]
+    return out
+
+
+def analyze_j(rows):
+    from .data_j import J_SETTINGS, orders
+
+    doc = orders()
+    out = {}
+    for setting in J_SETTINGS:
+        items = [r for r in rows if r["part"] == setting]
+        if not items:
+            continue
+        out[setting] = _setting(items, setting, doc[setting]["hit"])
+        if setting == "longbench":
+            prim = [r for r in items if AN._primary(r)]
+            if prim:
+                out["longbench (A's primary subset)"] = _setting(prim, setting, None)
+    return out
+
+
+def report_j(res):
+    j = res.get("J")
+    if not j:
+        return
+    ci = lambda e: "n/a" if not e or e.get("n", 1) == 0 else f"{100 * e['mean']:+.1f} [{100 * e['lo']:+.1f}, {100 * e['hi']:+.1f}]"
+    print("\n== J: quality cost of a cache-chosen block order. Every arm is a full, exact prefill; only the order of "
+          "the blocks changes. The mechanism is published (CacheWeaver, ContextPilot, KaleidoKV); this measures it. ==")
+    for name, d in j.items():
+        a0 = d["app"]
+        print(f"\n-- J {name}: n={d['n']}, {d['blocks']:.0f} blocks = {d['block_tokens']:.0f} tokens; {d['score']} with the "
+              f"application's order {100 * a0['score']:.1f}" + (f", EM {100 * a0['em']:.1f}" if "em" in a0 else "")
+              + (f"; its hit rate in the simulation {100 * a0['hit']:.1f} % of the block tokens" if "hit" in a0 else ""))
+        print(f"   noise floor: two random orders disagree on the answer in {ci(d['flip_floor'])} % of the items")
+        print(f"   {'arm':6s} {'hit %':>6s} {'gain':>6s}  {'points vs app [95% CI]':26s} {'above -2':>8s}  "
+              f"{'answer changes % [95% CI]':26s} {'minus floor':24s} {'KL':>6s} {'copies':>6s}")
+        for arm, e in d["arms"].items():
+            tag = "  PRIMARY" if arm == d["primary"] else ""
+            print(f"   {arm:6s} " + (f"{100 * e['hit']:6.1f} {100 * e['hit_gain']:+6.1f}" if "hit" in e else f"{'':6s} {'':6s}")
+                  + f"  {ci(e['vs_app']):26s} {str(e['acceptable']):>8s}  {ci(e['flip']):26s} {ci(e['flip_minus_floor']):24s} "
+                  f"{e['kl_app']:6.3f} {e['copied']:6.2f}{tag}")
+        for arm, e in d["arms"].items():
+            if "by_top_position" in e and arm in (d["primary"], "pop", "pin", "rand1"):
+                print(f"   {arm}: by where the most relevant block lands: " + "; ".join(
+                    f"{b} n={v['n']}" + (f" {ci(v['vs_app'])} pts, changes {100 * v['flip']:.0f} %" if v["n"] else "")
+                    for b, v in e["by_top_position"].items()))
+            if "by_support_moved_to_middle" in e and arm in (d["primary"], "pop", "rand1"):
+                print(f"   {arm}: a supporting block moved into the middle third: " + "; ".join(
+                    f"{b} n={v['n']}" + (f" {ci(v['vs_app'])} pts, changes {100 * v['flip']:.0f} %" if v["n"] else "")
+                    for b, v in e["by_support_moved_to_middle"].items()))
+        v = d["verdict"]
+        print(f"   PRIMARY {v['arm']} - app: acceptable (CI above -2 points): {v['acceptable']}; answer changes above the "
+              f"random-order floor: {v['flip_above_floor']}; the order is free: {v['free']}")

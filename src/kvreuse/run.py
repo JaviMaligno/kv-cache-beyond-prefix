@@ -1,4 +1,4 @@
-"""Experiment runner (A, B1, B2 here; C, D, E in ``run_new``; F, G in ``run_fg``; H in ``run_h``; I in ``run_i``), resumable, sharded
+"""Experiment runner (A, B1, B2 here; C, D, E in ``run_new``; F, G in ``run_fg``; H in ``run_h``; I in ``run_i``; J in ``run_j``), resumable, sharded
 across workers.
 
     python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
@@ -262,6 +262,12 @@ def main(argv=None):
     ap.add_argument("--n-i2", type=int, default=50, help="I2 questions per LongBench dataset (x 6 conditions)")
     ap.add_argument("--n-i2-time", type=int, default=3, help="I2: questions per dataset with repeated timings")
     ap.add_argument("--i2-repeats", type=int, default=3, help="I2: warm repeats of each context build")
+    # Experiment J (run_j.py). 0 skips a setting.
+    ap.add_argument("--j-settings", default="fewshot8,fewshot16,mhr,hotpot,longbench", help="J settings to run")
+    ap.add_argument("--n-j-fewshot", type=int, default=1500, help="J questions per few-shot setting (k=8 and k=16)")
+    ap.add_argument("--n-j-mhr", type=int, default=850, help="J MultiHopRAG questions")
+    ap.add_argument("--n-j-hotpot", type=int, default=500, help="J HotpotQA-distractor questions")
+    ap.add_argument("--n-j-longbench", type=int, default=150, help="J LongBench items per dataset")
     ap.add_argument("--out", default="results/run")
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--nshards", type=int, default=1)
@@ -286,6 +292,8 @@ def main(argv=None):
         if exp in ("C", "D", "E"):
             from . import run_new
             fn = {"C": run_new.run_c, "D": run_new.run_d, "E": run_new.run_e}[exp]
+        elif exp == "J":
+            from .run_j import run_j as fn
         elif exp == "I":
             from .run_i import run_i as fn
         elif exp == "H":

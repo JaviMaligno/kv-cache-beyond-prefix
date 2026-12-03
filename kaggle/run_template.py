@@ -11,6 +11,10 @@ reuse; two measurement probes) and H (primed chunk caches). Default: C,D,E. For 
 ones: KV_EXPS=F,G,H. Sizes of H: env KV_N_H, KV_N_H_FULL (per LongBench dataset), KV_N_H_B2.
 I (controls for the boundary of stale reuse): KV_EXPS=I. Sizes: KV_N_I1 (per family),
 KV_I1_MAX_PAR, KV_N_I2 (per LongBench dataset), KV_N_I2_TIME, KV_I2_REPEATS.
+J (quality cost of a cache-chosen block order; every arm a full prefill): KV_EXPS=J. The
+orders are shipped inside the package; MultiHopRAG is downloaded by the main process.
+KV_J_SETTINGS=fewshot8,fewshot16 runs the few-shot part only (about 2 GPU-h). Sizes:
+KV_N_J_FEWSHOT, KV_N_J_MHR, KV_N_J_HOTPOT, KV_N_J_LONGBENCH.
 Sizes of F/G: env KV_N_F1 (per family), KV_F1_FAMILIES, KV_F1_MAX_PAR, KV_N_F2, KV_N_F3 (per LongBench
 dataset), KV_N_G, KV_N_G_CAL, KV_G_KS, KV_G_RANKS, KV_G_CAL_TOK. F is sharded over both
 GPUs (F1, then F2, then F3); so is G1; G2 (calibration + 48 units) runs on worker 0 only.
@@ -114,6 +118,12 @@ NEW_SIZES = {
     "--n-i2": ("KV_N_I2", "50", "1"),
     "--n-i2-time": ("KV_N_I2_TIME", "3", "1"),
     "--i2-repeats": ("KV_I2_REPEATS", "3", "3"),
+    # J: settings (few-shot only: KV_J_SETTINGS=fewshot8,fewshot16) and items per setting
+    "--j-settings": ("KV_J_SETTINGS", "fewshot8,fewshot16,mhr,hotpot,longbench", "fewshot8,fewshot16,mhr,hotpot,longbench"),
+    "--n-j-fewshot": ("KV_N_J_FEWSHOT", "1500", "8"),
+    "--n-j-mhr": ("KV_N_J_MHR", "850", "3"),
+    "--n-j-hotpot": ("KV_N_J_HOTPOT", "500", "3"),
+    "--n-j-longbench": ("KV_N_J_LONGBENCH", "150", "1"),
 }
 
 
@@ -206,6 +216,9 @@ def main():
     from kvreuse.data import prefetch_all
     snapshot_download(MODEL, allow_patterns=["*.json", "*.safetensors", "*.txt", "*.model", "*.tiktoken"])
     prefetch_all()
+    if "J" in EXPS.split(",") and "mhr" in os.environ.get("KV_J_SETTINGS", "mhr"):
+        from kvreuse.data_j import prefetch_j
+        prefetch_j()        # MultiHopRAG corpus and questions (the workers run offline)
     print(f"[main] model and data cached in {time.time() - t0:.0f}s", flush=True)
     restore_previous()
     os.makedirs(os.path.join(WORK, "logs"), exist_ok=True)
