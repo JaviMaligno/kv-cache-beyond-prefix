@@ -135,3 +135,52 @@ for kind in ("entity", "header"):
 for kind in ("entity", "header"):
     it = [r for r in Gr if r["part"] == "G2" and r["kind"] == kind and not r["skipped"]]
     print(f"G2 MLP output from a few neurons, {kind} edit n={len(it)}: F1 " + ", ".join(f"{a} {np.mean([r['arms'][a]['f1'] for r in it]):.3f}" for a in it[0]["arms"]))
+
+# ================================================================ additions after the review of the section
+print("\n--- additions (second pass) ---")
+print(f"C1 control, the ENTIRE old prompt (old header) vs full: F1 {boot(g(c1, 'old', 'f1') - g(c1, 'full', 'f1'))}; same text {int(g(c1, 'old', 'same_text').sum())}/{len(c1)}")
+for cond in ("front200", "front800", "mid800"):
+    it = [r for r in f2 if r["condition"] == cond]
+    print(f"F2 {cond}: old prompt gives the same text as the new one in {int(g(it, 'old', 'same_text').sum())}/{len(it)}; stale {int(g(it, 'stale', 'same_text').sum())}/{len(it)}")
+val = [r for r in f1 if r["family"] in ("alias", "unit") and r["arms"]["full"]["label"] == "new" and r["arms"]["old"]["label"] == "old"]
+leak = lambda r, a: r["arms"][a]["label"] in ("old", "both")
+print(f"F1 repair with 15 %: old answers corrected {sum(leak(r, 'stale') and not leak(r, 'stale_blend15') for r in val)}, introduced {sum(leak(r, 'stale_blend15') and not leak(r, 'stale') for r in val)}")
+for d in ("euros->dollars", "dollars->euros"):
+    u = [r for r in val if r["family"] == "unit" and r["direction"] == d]
+    print(f"   unit {d}: stale {sum(leak(r, 'stale') for r in u)}/{len(u)}, blend15 {sum(leak(r, 'stale_blend15') for r in u)}/{len(u)}")
+co = [r for r in f1 if r["family"] == "coref"]
+cv = [r for r in co if r["arms"]["full"]["label"] == "new" and r["arms"]["old"]["label"] == "old"]
+print(f"F1 coref: full answers new {sum(r['arms']['full']['label'] == 'new' for r in co)}/{len(co)}, old cache answers old {sum(r['arms']['old']['label'] == 'old' for r in co)}/{len(co)}, valid {len(cv)}, old answer under stale {sum(leak(r, 'stale') for r in cv)}/{len(cv)}")
+pilot = {json.loads(l)["key"] for f in glob.glob(os.path.join(BASE, "f1-check-2026-12-03", "results", "F_shard*.jsonl")) for l in open(f)}
+rest = [r for r in val if r["key"] not in pilot]
+print(f"F1 pilot overlap: {sum(r['key'] in pilot for r in f1)} of the final items were in the pilot; excluding them, old answer under stale {sum(leak(r, 'stale') for r in rest)}/{len(rest)}")
+Gall = [r for r in Er if r["part"] == "G" and r.get("resid")]
+for x in ("k", "v"):
+    s = lambda r, v: sum(r["resid"][v][x][l] for l in up)
+    R = lambda v: math.sqrt(np.mean([s(r, v) for r in Gall]) / np.mean([s(r, "base") for r in Gall]))
+    Rm = lambda v: float(np.mean([math.sqrt(s(r, v) / s(r, "base")) for r in Gall]))
+    print(f"E real prompts n={len(Gall)}, layers 24-35, {x.upper()} error relative to the uncorrected cache: mean of corrections {R('mean'):.3f} (per-prompt mean {Rm('mean'):.3f}), one correction {R('top1'):.3f}, sum of all {R('all'):.3f}")
+print(f"D cost in token-layer work: split30 {g(D, 'split30', 'flops_frac').mean():.4f}, shared_blend15 {g(D, 'shared_blend15', 'flops_frac').mean():.4f}")
+print(f"E mean of corrections vs pasting (rerot), n={len(G)}: F1 {g(G, 'add_mean', 'f1').mean():.3f} vs {g(G, 'rerot', 'f1').mean():.3f}, difference {boot(g(G, 'add_mean', 'f1') - g(G, 'rerot', 'f1'))}")
+it = [r for r in f2 if r["condition"] == "mid800"]
+print(f"F2 mid800 stale - full F1 {boot(g(it, 'stale', 'f1') - g(it, 'full', 'f1'))} (pre-registered margin +-0.03)")
+
+# ================================================================ experiment I (controls of the boundary, i-full-2026-12-03)
+print("\n--- experiment I ---")
+I = load(os.path.join(BASE, "i-full-2026-12-03", "results"), "I")
+for fam in ("alias", "unit", "removed"):
+    it = [r for r in I if r["part"] == "I1" and r["family"] == fam]
+    val = [r for r in it if r["arms"]["full"]["label"] == "new" and r["arms"]["old"]["label"] == "old"]
+    s = f"I1 {fam}: n={len(it)}, valid {len(val)}; old answer:"
+    for a in ("stale", "stale_blend15", "stale_target", "stale_target_other"):
+        s += f" {a} {sum(r['arms'][a]['label'] in ('old', 'both') for r in val)}/{len(val)}"
+    s += f"; new answer under stale {sum(r['arms']['stale']['label'] == 'new' for r in val)}/{len(val)}"
+    s += f"; target sentences = {np.mean([r['target_share'] for r in it]):.3f} of the reused tokens; recomputed in total, target {g(it, 'stale_target', 'frac_recomputed').mean():.3f}, control {g(it, 'stale_target_other', 'frac_recomputed').mean():.3f}"
+    print(s)
+i2 = [r for r in I if r["part"] == "I2" and prim(r)]
+for cond in ("front30", "front200", "front800", "mid30", "mid200", "mid800"):
+    it = [r for r in i2 if r["condition"] == cond]
+    tm = [r for r in it if r.get("timed")]
+    t = lambda a: float(np.median([r["arms"][a]["t_ctx_median"] for r in tm]))
+    print(f"I2 {cond:9s} n={len(it)} block {np.mean([r['n_block_new'] for r in it]):.0f} tok: stale - full F1 {boot(g(it, 'stale', 'f1') - g(it, 'full', 'f1'))}, same text {int(g(it, 'stale', 'same_text').sum())}/{len(it)} = {g(it, 'stale', 'same_text').mean():.3f}"
+          f"; old prompt same text {g(it, 'old', 'same_text').mean():.3f}; context build on {len(tm)} timed questions: full {t('full'):.2f} s, stale {t('stale'):.2f} s, exact prefix {t('prefix_only'):.2f} s")

@@ -57,3 +57,30 @@ G1 sparse top-k attention with a certificate, entity edit n=24: k=8 work that su
 G1 sparse top-k attention with a certificate, header edit n=24: k=8 work that survives 0.032, rows certified layer 0 0.87, max over layers>=1 0.2612; k=32 work that survives 0.018, rows certified layer 0 0.63, max over layers>=1 0.0000; F1 full 0.547, rerot 0.426, sparse8 0.472, sparse32 0.535
 G2 MLP output from a few neurons, entity edit n=24: F1 full 0.510, stale 0.498, frozen 0.488, recon64 0.101, recon128 0.062
 G2 MLP output from a few neurons, header edit n=24: F1 full 0.547, stale 0.547, frozen 0.547, recon64 0.076, recon128 0.069
+
+--- additions (second pass) ---
+C1 control, the ENTIRE old prompt (old header) vs full: F1 -0.007 [-0.023, +0.004]; same text 164/169
+F2 front200: old prompt gives the same text as the new one in 29/45; stale 29/45
+F2 front800: old prompt gives the same text as the new one in 29/45; stale 30/45
+F2 mid800: old prompt gives the same text as the new one in 44/45; stale 42/45
+F1 repair with 15 %: old answers corrected 23, introduced 1
+   unit euros->dollars: stale 40/48, blend15 24/48
+   unit dollars->euros: stale 50/50, blend15 46/50
+F1 coref: full answers new 52/100, old cache answers old 50/100, valid 43, old answer under stale 0/43
+F1 pilot overlap: 30 of the final items were in the pilot; excluding them, old answer under stale 163/171
+E real prompts n=120, layers 24-35, K error relative to the uncorrected cache: mean of corrections 0.533 (per-prompt mean 0.528), one correction 0.572, sum of all 3.242
+E real prompts n=120, layers 24-35, V error relative to the uncorrected cache: mean of corrections 0.625 (per-prompt mean 0.622), one correction 0.689, sum of all 3.351
+D cost in token-layer work: split30 0.1667, shared_blend15 0.1737
+E mean of corrections vs pasting (rerot), n=113: F1 0.445 vs 0.401, difference +0.043 [-0.043, +0.132]
+F2 mid800 stale - full F1 +0.003 [+0.000, +0.010] (pre-registered margin +-0.03)
+
+--- experiment I ---
+I1 alias: n=100, valid 97; old answer: stale 97/97 stale_blend15 95/97 stale_target 91/97 stale_target_other 97/97; new answer under stale 0/97; target sentences = 0.026 of the reused tokens; recomputed in total, target 0.040, control 0.040
+I1 unit: n=100, valid 64; old answer: stale 60/64 stale_blend15 48/64 stale_target 1/64 stale_target_other 60/64; new answer under stale 4/64; target sentences = 0.019 of the reused tokens; recomputed in total, target 0.035, control 0.035
+I1 removed: n=100, valid 98; old answer: stale 0/98 stale_blend15 0/98 stale_target 0/98 stale_target_other 0/98; new answer under stale 98/98; target sentences = 0.012 of the reused tokens; recomputed in total, target 0.024, control 0.024
+I2 front30   n=84 block 30 tok: stale - full F1 -0.003 [-0.053, +0.046], same text 72/84 = 0.857; old prompt same text 0.845; context build on 5 timed questions: full 3.17 s, stale 0.05 s, exact prefix 3.16 s
+I2 front200  n=84 block 200 tok: stale - full F1 -0.013 [-0.063, +0.038], same text 68/84 = 0.810; old prompt same text 0.798; context build on 5 timed questions: full 3.30 s, stale 0.09 s, exact prefix 3.29 s
+I2 front800  n=84 block 800 tok: stale - full F1 -0.044 [-0.093, -0.001], same text 66/84 = 0.786; old prompt same text 0.786; context build on 5 timed questions: full 3.78 s, stale 0.30 s, exact prefix 3.82 s
+I2 mid30     n=84 block 30 tok: stale - full F1 -0.012 [-0.036, +0.000], same text 82/84 = 0.976; old prompt same text 0.952; context build on 5 timed questions: full 3.51 s, stale 0.07 s, exact prefix 1.94 s
+I2 mid200    n=84 block 200 tok: stale - full F1 -0.013 [-0.063, +0.036], same text 75/84 = 0.893; old prompt same text 0.857; context build on 5 timed questions: full 3.65 s, stale 0.13 s, exact prefix 1.93 s
+I2 mid800    n=84 block 800 tok: stale - full F1 +0.021 [-0.000, +0.049], same text 73/84 = 0.869; old prompt same text 0.833; context build on 5 timed questions: full 4.19 s, stale 0.44 s, exact prefix 2.34 s

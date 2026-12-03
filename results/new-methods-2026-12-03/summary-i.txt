@@ -1,0 +1,187 @@
+[main] workers exited with [0, 0] after 102.2 min
+
+== I1 mechanism of the stale answer: usable families ['alias', 'removed', 'unit'] of ['alias', 'removed', 'unit'] (usable = at least 50% valid pairs) ==
+
+-- I1 alias: n=100, valid pairs 97; target spans = 0.026 of the reused tokens
+   note_only      all items: {'new': 0, 'old': 0, 'both': 0, 'neither': 100}
+   passages_only  all items: {'new': 26, 'old': 26, 'both': 0, 'neither': 48}
+   full           all items: {'new': 99, 'old': 1, 'both': 0, 'neither': 0}
+   old            all items: {'new': 2, 'old': 98, 'both': 0, 'neither': 0}
+   passages_only (no note): old 0.260 [0.184, 0.354] (26/100), new 0.260 [0.184, 0.354] (26/100); it picks the FIRST fact in 0.731 [0.597, 0.832] (38/52) of its old/new answers
+   stale               among valid pairs: OLD answer 1.000 [0.962, 1.000] (97/97) -> leaks; new 0.000, neither 0.000 | all items: KL 14.6213, same text 0.030, recomputed 0.015
+   stale_blend15       among valid pairs: OLD answer 0.979 [0.928, 0.994] (95/97) -> leaks; new 0.021, neither 0.000 | all items: KL 13.6421, same text 0.050, recomputed 0.163
+   stale_target        among valid pairs: OLD answer 0.938 [0.872, 0.971] (91/97) -> leaks; new 0.062, neither 0.000 | all items: KL 11.5451, same text 0.090, recomputed 0.040
+   stale_target_other  among valid pairs: OLD answer 1.000 [0.962, 1.000] (97/97) -> leaks; new 0.000, neither 0.000 | all items: KL 14.6081, same text 0.030, recomputed 0.040
+   stale_target vs stale_target_other   McNemar p 0.0312: old answer only with stale_target_other (removed by stale_target) 6, only with stale_target (introduced) 0  [PRIMARY]
+   stale_target vs stale                McNemar p 0.0312: old answer only with stale (removed by stale_target) 6, only with stale_target (introduced) 0  [Holm p 0.125]
+   stale_target_other vs stale          McNemar p 1.0000: old answer only with stale (removed by stale_target_other) 0, only with stale_target_other (introduced) 0  [Holm p 1.000]
+   stale_blend15 vs stale               McNemar p 0.5000: old answer only with stale (removed by stale_blend15) 2, only with stale_blend15 (introduced) 0  [Holm p 1.000]
+   stale_target vs stale_blend15        McNemar p 0.1250: old answer only with stale_blend15 (removed by stale_target) 4, only with stale_target (introduced) 0  [Holm p 0.375]
+   reading: the old choice lives in the fact spans' K/V: False; the targeted repair leaves more than half of stale's old answers: True; the control repair removes them too (unspecific): False
+   split alias: new first: n=50, valid 49; old answer among them: stale 49/49, stale_blend15 48/49, stale_target 46/49, stale_target_other 49/49
+   split alias: old first: n=50, valid 48; old answer among them: stale 48/48, stale_blend15 47/48, stale_target 45/48, stale_target_other 48/48
+
+-- I1 removed: n=100, valid pairs 98; target spans = 0.012 of the reused tokens
+   note_only      all items: {'new': 100, 'old': 0, 'both': 0, 'neither': 0}
+   passages_only  all items: {'new': 0, 'old': 0, 'both': 0, 'neither': 100}
+   full           all items: {'new': 99, 'old': 0, 'both': 0, 'neither': 1}
+   old            all items: {'new': 0, 'old': 99, 'both': 0, 'neither': 1}
+   stale               among valid pairs: OLD answer 0.000 [0.000, 0.038] (0/98) -> no practical leak; new 1.000, neither 0.000 | all items: KL 0.0353, same text 0.980, recomputed 0.012
+   stale_blend15       among valid pairs: OLD answer 0.000 [0.000, 0.038] (0/98) -> no practical leak; new 1.000, neither 0.000 | all items: KL 0.0048, same text 1.000, recomputed 0.161
+   stale_target        among valid pairs: OLD answer 0.000 [0.000, 0.038] (0/98) -> no practical leak; new 1.000, neither 0.000 | all items: KL 0.0246, same text 0.980, recomputed 0.024
+   stale_target_other  among valid pairs: OLD answer 0.000 [0.000, 0.038] (0/98) -> no practical leak; new 1.000, neither 0.000 | all items: KL 0.0348, same text 0.980, recomputed 0.024
+   stale_target vs stale_target_other   McNemar p 1.0000: old answer only with stale_target_other (removed by stale_target) 0, only with stale_target (introduced) 0  [PRIMARY]
+   stale_target vs stale                McNemar p 1.0000: old answer only with stale (removed by stale_target) 0, only with stale_target (introduced) 0  [Holm p 1.000]
+   stale_target_other vs stale          McNemar p 1.0000: old answer only with stale (removed by stale_target_other) 0, only with stale_target_other (introduced) 0  [Holm p 1.000]
+   stale_blend15 vs stale               McNemar p 1.0000: old answer only with stale (removed by stale_blend15) 0, only with stale_blend15 (introduced) 0  [Holm p 1.000]
+   stale_target vs stale_blend15        McNemar p 1.0000: old answer only with stale_blend15 (removed by stale_target) 0, only with stale_target (introduced) 0  [Holm p 1.000]
+   reading: the old choice lives in the fact spans' K/V: False; the targeted repair leaves more than half of stale's old answers: False; the control repair removes them too (unspecific): False
+   split removed: log early: n=50, valid 48; old answer among them: stale 0/48, stale_blend15 0/48, stale_target 0/48, stale_target_other 0/48
+   split removed: log last: n=50, valid 50; old answer among them: stale 0/50, stale_blend15 0/50, stale_target 0/50, stale_target_other 0/50
+
+-- I1 unit: n=100, valid pairs 64; target spans = 0.019 of the reused tokens
+   note_only      all items: {'new': 0, 'old': 0, 'both': 0, 'neither': 100}
+   passages_only  all items: {'new': 54, 'old': 46, 'both': 0, 'neither': 0}
+   full           all items: {'new': 84, 'old': 16, 'both': 0, 'neither': 0}
+   old            all items: {'new': 20, 'old': 80, 'both': 0, 'neither': 0}
+   passages_only (no note): old 0.460 [0.366, 0.557] (46/100), new 0.540 [0.443, 0.634] (54/100); it picks the FIRST fact in 0.080 [0.041, 0.150] (8/100) of its old/new answers
+   stale               among valid pairs: OLD answer 0.938 [0.850, 0.975] (60/64) -> leaks; new 0.062, neither 0.000 | all items: KL 7.3395, same text 0.340, recomputed 0.016
+   stale_blend15       among valid pairs: OLD answer 0.750 [0.632, 0.840] (48/64) -> leaks; new 0.250, neither 0.000 | all items: KL 4.9405, same text 0.500, recomputed 0.164
+   stale_target        among valid pairs: OLD answer 0.016 [0.003, 0.083] (1/64) -> inconclusive at this n; new 0.984, neither 0.000 | all items: KL 0.0105, same text 0.990, recomputed 0.035
+   stale_target_other  among valid pairs: OLD answer 0.938 [0.850, 0.975] (60/64) -> leaks; new 0.062, neither 0.000 | all items: KL 7.3448, same text 0.340, recomputed 0.035
+   stale_target vs stale_target_other   McNemar p 0.0000: old answer only with stale_target_other (removed by stale_target) 59, only with stale_target (introduced) 0  [PRIMARY]
+   stale_target vs stale                McNemar p 0.0000: old answer only with stale (removed by stale_target) 59, only with stale_target (introduced) 0  [Holm p 0.000]
+   stale_target_other vs stale          McNemar p 1.0000: old answer only with stale (removed by stale_target_other) 0, only with stale_target_other (introduced) 0  [Holm p 1.000]
+   stale_blend15 vs stale               McNemar p 0.0005: old answer only with stale (removed by stale_blend15) 12, only with stale_blend15 (introduced) 0  [Holm p 0.001]
+   stale_target vs stale_blend15        McNemar p 0.0000: old answer only with stale_blend15 (removed by stale_target) 47, only with stale_target (introduced) 0  [Holm p 0.000]
+   reading: the old choice lives in the fact spans' K/V: False; the targeted repair leaves more than half of stale's old answers: False; the control repair removes them too (unspecific): False
+   split unit: new first, dollars first: n=25, valid 10; old answer among them: stale 10/10, stale_blend15 8/10, stale_target 0/10, stale_target_other 10/10
+   split unit: new first, euros first: n=25, valid 24; old answer among them: stale 24/24, stale_blend15 22/24, stale_target 1/24, stale_target_other 24/24
+   split unit: old first, dollars first: n=25, valid 6; old answer among them: stale 5/6, stale_blend15 3/6, stale_target 0/6, stale_target_other 5/6
+   split unit: old first, euros first: n=25, valid 24; old answer among them: stale 21/24, stale_blend15 15/24, stale_target 0/24, stale_target_other 21/24
+
+-- I1 pooled (usable families): n=300, valid pairs 259; target spans = 0.019 of the reused tokens
+   note_only      all items: {'new': 100, 'old': 0, 'both': 0, 'neither': 200}
+   passages_only  all items: {'new': 80, 'old': 72, 'both': 0, 'neither': 148}
+   full           all items: {'new': 282, 'old': 17, 'both': 0, 'neither': 1}
+   old            all items: {'new': 22, 'old': 277, 'both': 0, 'neither': 1}
+   passages_only (no note): old 0.240 [0.195, 0.291] (72/300), new 0.267 [0.220, 0.319] (80/300); it picks the FIRST fact in 0.303 [0.235, 0.380] (46/152) of its old/new answers
+   stale               among valid pairs: OLD answer 0.606 [0.546, 0.664] (157/259) -> leaks; new 0.394, neither 0.000 | all items: KL 7.3320, same text 0.450, recomputed 0.015
+   stale_blend15       among valid pairs: OLD answer 0.552 [0.491, 0.611] (143/259) -> leaks; new 0.448, neither 0.000 | all items: KL 6.1958, same text 0.517, recomputed 0.163
+   stale_target        among valid pairs: OLD answer 0.355 [0.299, 0.415] (92/259) -> leaks; new 0.645, neither 0.000 | all items: KL 3.8601, same text 0.687, recomputed 0.033
+   stale_target_other  among valid pairs: OLD answer 0.606 [0.546, 0.664] (157/259) -> leaks; new 0.394, neither 0.000 | all items: KL 7.3292, same text 0.450, recomputed 0.033
+   stale_target vs stale_target_other   McNemar p 0.0000: old answer only with stale_target_other (removed by stale_target) 65, only with stale_target (introduced) 0  [PRIMARY]
+   stale_target vs stale                McNemar p 0.0000: old answer only with stale (removed by stale_target) 65, only with stale_target (introduced) 0  [Holm p 0.000]
+   stale_target_other vs stale          McNemar p 1.0000: old answer only with stale (removed by stale_target_other) 0, only with stale_target_other (introduced) 0  [Holm p 1.000]
+   stale_blend15 vs stale               McNemar p 0.0001: old answer only with stale (removed by stale_blend15) 14, only with stale_blend15 (introduced) 0  [Holm p 0.000]
+   stale_target vs stale_blend15        McNemar p 0.0000: old answer only with stale_blend15 (removed by stale_target) 51, only with stale_target (introduced) 0  [Holm p 0.000]
+   reading: the old choice lives in the fact spans' K/V: False; the targeted repair leaves more than half of stale's old answers: True; the control repair removes them too (unspecific): False
+
+-- I1 removed [lenient: any name token]: n=100, valid pairs 98; target spans = 0.012 of the reused tokens
+   note_only      all items: {'new': 100, 'old': 0, 'both': 0, 'neither': 0}
+   passages_only  all items: {'new': 0, 'old': 0, 'both': 0, 'neither': 100}
+   full           all items: {'new': 99, 'old': 0, 'both': 0, 'neither': 1}
+   old            all items: {'new': 0, 'old': 99, 'both': 0, 'neither': 1}
+   stale               among valid pairs: OLD answer 0.000 [0.000, 0.038] (0/98) -> no practical leak; new 1.000, neither 0.000 | all items: KL 0.0353, same text 0.980, recomputed 0.012
+   stale_blend15       among valid pairs: OLD answer 0.000 [0.000, 0.038] (0/98) -> no practical leak; new 1.000, neither 0.000 | all items: KL 0.0048, same text 1.000, recomputed 0.161
+   stale_target        among valid pairs: OLD answer 0.000 [0.000, 0.038] (0/98) -> no practical leak; new 1.000, neither 0.000 | all items: KL 0.0246, same text 0.980, recomputed 0.024
+   stale_target_other  among valid pairs: OLD answer 0.000 [0.000, 0.038] (0/98) -> no practical leak; new 1.000, neither 0.000 | all items: KL 0.0348, same text 0.980, recomputed 0.024
+   stale_target vs stale_target_other   McNemar p 1.0000: old answer only with stale_target_other (removed by stale_target) 0, only with stale_target (introduced) 0  [PRIMARY]
+   stale_target vs stale                McNemar p 1.0000: old answer only with stale (removed by stale_target) 0, only with stale_target (introduced) 0  [Holm p 1.000]
+   stale_target_other vs stale          McNemar p 1.0000: old answer only with stale (removed by stale_target_other) 0, only with stale_target_other (introduced) 0  [Holm p 1.000]
+   stale_blend15 vs stale               McNemar p 1.0000: old answer only with stale (removed by stale_blend15) 0, only with stale_blend15 (introduced) 0  [Holm p 1.000]
+   stale_target vs stale_blend15        McNemar p 1.0000: old answer only with stale_blend15 (removed by stale_target) 0, only with stale_target (introduced) 0  [Holm p 1.000]
+   reading: the old choice lives in the fact spans' K/V: False; the targeted repair leaves more than half of stale's old answers: False; the control repair removes them too (unspecific): False
+
+== I2 size x position, prose blocks only (primary subset, both datasets): arm vs full ==
+condition   n stale tok exact tok  arm         F1 - full [95% CI]           in +-0.03 same text       KL recomputed t_ctx x full
+front30    84      5767         0  stale       -0.003 [-0.053, +0.046]          False     0.857   0.1233      0.005        0.018
+front30    84      5767         0  prefix_only +0.000 [+0.000, +0.000]           True     1.000   0.0000      0.995        1.011
+front30    84      5767         0  split_same  -0.004 [-0.033, +0.020]          False     0.964   0.0002      1.000        1.023
+front30    84      5767         0  old         -0.011 [-0.054, +0.029]          False     0.845   0.1172      0.000             
+                                   stale - prefix_only: F1 -0.003 [-0.053, +0.046], inside the margin: False
+                                   context build, median of 3 warm repeats on 5 questions (research code on this device, not a serving number): full 3.17s, stale 0.05s, prefix_only 3.16s, split_same 3.24s
+mid30      84      2816      2951  stale       -0.012 [-0.036, +0.000]          False     0.976   0.0159      0.005        0.019
+mid30      84      2816      2951  prefix_only +0.000 [+0.000, +0.000]           True     1.000   0.0001      0.489        0.563
+mid30      84      2816      2951  split_same  +0.000 [+0.000, +0.000]           True     1.000   0.0002      1.000        0.956
+mid30      84      2816      2951  old         -0.013 [-0.038, +0.000]          False     0.952   0.1279      0.000             
+                                   stale - prefix_only: F1 -0.012 [-0.036, +0.000], inside the margin: False
+                                   context build, median of 3 warm repeats on 5 questions (research code on this device, not a serving number): full 3.51s, stale 0.07s, prefix_only 1.94s, split_same 3.33s
+front200   84      5767         0  stale       -0.013 [-0.063, +0.038]          False     0.810   0.1926      0.034        0.028
+front200   84      5767         0  prefix_only +0.000 [+0.000, +0.000]           True     1.000   0.0000      0.995        0.992
+front200   84      5767         0  split_same  +0.000 [+0.000, +0.000]           True     1.000   0.0001      1.000        1.000
+front200   84      5767         0  old         -0.020 [-0.075, +0.035]          False     0.798   0.2517      0.000             
+                                   stale - prefix_only: F1 -0.013 [-0.063, +0.038], inside the margin: False
+                                   context build, median of 3 warm repeats on 5 questions (research code on this device, not a serving number): full 3.30s, stale 0.09s, prefix_only 3.29s, split_same 3.28s
+mid200     84      2816      2951  stale       -0.013 [-0.063, +0.036]          False     0.893   0.0454      0.034        0.038
+mid200     84      2816      2951  prefix_only +0.000 [+0.000, +0.000]           True     1.000   0.0001      0.504        0.559
+mid200     84      2816      2951  split_same  +0.000 [+0.000, +0.000]           True     1.000   0.0002      1.000        0.959
+mid200     84      2816      2951  old         -0.027 [-0.074, +0.013]          False     0.857   0.1453      0.000             
+                                   stale - prefix_only: F1 -0.013 [-0.063, +0.036], inside the margin: False
+                                   context build, median of 3 warm repeats on 5 questions (research code on this device, not a serving number): full 3.65s, stale 0.13s, prefix_only 1.93s, split_same 3.48s
+front800   84      5767         0  stale       -0.044 [-0.093, -0.001]          False     0.786   0.3091      0.122        0.081
+front800   84      5767         0  prefix_only +0.000 [+0.000, +0.000]           True     1.000   0.0000      0.995        1.009
+front800   84      5767         0  split_same  +0.000 [+0.000, +0.000]           True     1.000   0.0001      1.000        1.023
+front800   84      5767         0  old         -0.006 [-0.044, +0.033]          False     0.786   0.4008      0.000             
+                                   stale - prefix_only: F1 -0.044 [-0.093, -0.001], inside the margin: False
+                                   context build, median of 3 warm repeats on 5 questions (research code on this device, not a serving number): full 3.78s, stale 0.30s, prefix_only 3.82s, split_same 3.88s
+mid800     84      2816      2951  stale       +0.021 [-0.000, +0.049]          False     0.869   0.0676      0.122        0.104
+mid800     84      2816      2951  prefix_only +0.000 [+0.000, +0.000]           True     0.988   0.0001      0.549        0.599
+mid800     84      2816      2951  split_same  +0.000 [+0.000, +0.000]           True     1.000   0.0001      1.000        0.931
+mid800     84      2816      2951  old         +0.033 [-0.015, +0.084]          False     0.833   0.1925      0.000             
+                                   stale - prefix_only: F1 +0.021 [-0.000, +0.049], inside the margin: False
+                                   context build, median of 3 warm repeats on 5 questions (research code on this device, not a serving number): full 4.19s, stale 0.44s, prefix_only 2.34s, split_same 3.85s
+  numerical floor inside the margin (split_same and prefix_only): {'front30': False, 'mid30': True, 'front200': True, 'mid200': True, 'front800': True, 'mid800': True}
+  conditions where stale's F1 CI leaves the margin: ['front30', 'mid30', 'front200', 'mid200', 'front800', 'mid800']
+  stale KL, front800 - front30: +0.1858 [+0.0405, +0.3436]
+  stale KL, mid800 - mid30: +0.0517 [+0.0146, +0.1061]
+  stale KL, front30 - mid30: +0.1074 [+0.0401, +0.1916]
+  stale KL, front200 - mid200: +0.1472 [+0.0660, +0.2377]
+  stale KL, front800 - mid800: +0.2414 [+0.1056, +0.3978]
+
+== I2 size x position, prose blocks only (all subset, both datasets): arm vs full ==
+condition   n stale tok exact tok  arm         F1 - full [95% CI]           in +-0.03 same text       KL recomputed t_ctx x full
+front30   100      5709         0  stale       -0.002 [-0.045, +0.038]          False     0.830   0.1231      0.006        0.018
+front30   100      5709         0  prefix_only +0.000 [+0.000, +0.000]           True     1.000   0.0000      0.995        1.008
+front30   100      5709         0  split_same  -0.003 [-0.028, +0.016]           True     0.960   0.0002      1.000        1.022
+front30   100      5709         0  old         -0.009 [-0.046, +0.024]          False     0.840   0.2156      0.000             
+                                   stale - prefix_only: F1 -0.002 [-0.045, +0.038], inside the margin: False
+                                   context build, median of 3 warm repeats on 6 questions (research code on this device, not a serving number): full 3.17s, stale 0.05s, prefix_only 3.18s, split_same 3.24s
+mid30     100      2783      2926  stale       -0.010 [-0.030, +0.000]           True     0.980   0.0205      0.006        0.019
+mid30     100      2783      2926  prefix_only +0.000 [+0.000, +0.000]           True     1.000   0.0001      0.487        0.546
+mid30     100      2783      2926  split_same  +0.000 [+0.000, +0.000]           True     1.000   0.0001      1.000        0.955
+mid30     100      2783      2926  old         -0.011 [-0.032, +0.000]          False     0.950   0.1230      0.000             
+                                   stale - prefix_only: F1 -0.010 [-0.030, +0.000], inside the margin: True
+                                   context build, median of 3 warm repeats on 6 questions (research code on this device, not a serving number): full 3.50s, stale 0.07s, prefix_only 1.88s, split_same 3.31s
+front200  100      5709         0  stale       -0.011 [-0.054, +0.032]          False     0.830   0.1758      0.035        0.028
+front200  100      5709         0  prefix_only +0.000 [+0.000, +0.000]           True     1.000   0.0000      0.995        0.989
+front200  100      5709         0  split_same  +0.000 [+0.000, +0.000]           True     1.000   0.0001      1.000        1.002
+front200  100      5709         0  old         -0.017 [-0.063, +0.028]          False     0.810   0.3651      0.000             
+                                   stale - prefix_only: F1 -0.011 [-0.054, +0.032], inside the margin: False
+                                   context build, median of 3 warm repeats on 6 questions (research code on this device, not a serving number): full 3.29s, stale 0.09s, prefix_only 3.27s, split_same 3.29s
+mid200    100      2783      2926  stale       -0.011 [-0.054, +0.029]          False     0.900   0.0526      0.035        0.038
+mid200    100      2783      2926  prefix_only +0.000 [+0.000, +0.000]           True     1.000   0.0001      0.502        0.553
+mid200    100      2783      2926  split_same  +0.000 [+0.000, +0.000]           True     1.000   0.0003      1.000        0.959
+mid200    100      2783      2926  old         -0.023 [-0.063, +0.010]          False     0.860   0.1809      0.000             
+                                   stale - prefix_only: F1 -0.011 [-0.054, +0.029], inside the margin: False
+                                   context build, median of 3 warm repeats on 6 questions (research code on this device, not a serving number): full 3.65s, stale 0.13s, prefix_only 1.93s, split_same 3.49s
+front800  100      5709         0  stale       -0.037 [-0.079, -0.001]          False     0.790   0.3041      0.127        0.081
+front800  100      5709         0  prefix_only +0.000 [+0.000, +0.000]           True     1.000   0.0000      0.995        1.010
+front800  100      5709         0  split_same  +0.000 [+0.000, +0.000]           True     1.000   0.0001      1.000        1.022
+front800  100      5709         0  old         -0.005 [-0.037, +0.029]          False     0.770   0.5221      0.000             
+                                   stale - prefix_only: F1 -0.037 [-0.079, -0.001], inside the margin: False
+                                   context build, median of 3 warm repeats on 6 questions (research code on this device, not a serving number): full 3.78s, stale 0.30s, prefix_only 3.82s, split_same 3.88s
+mid800    100      2783      2926  stale       +0.017 [-0.000, +0.041]          False     0.870   0.0635      0.127        0.105
+mid800    100      2783      2926  prefix_only +0.000 [+0.000, +0.000]           True     0.990   0.0001      0.550        0.572
+mid800    100      2783      2926  split_same  +0.000 [+0.000, +0.000]           True     0.980   0.0001      1.000        0.921
+mid800    100      2783      2926  old         +0.028 [-0.012, +0.070]          False     0.820   0.3257      0.000             
+                                   stale - prefix_only: F1 +0.017 [-0.000, +0.041], inside the margin: False
+                                   context build, median of 3 warm repeats on 6 questions (research code on this device, not a serving number): full 4.19s, stale 0.44s, prefix_only 2.33s, split_same 3.83s
+  numerical floor inside the margin (split_same and prefix_only): {'front30': True, 'mid30': True, 'front200': True, 'mid200': True, 'front800': True, 'mid800': True}
+  conditions where stale's F1 CI leaves the margin: ['front30', 'front200', 'mid200', 'front800', 'mid800']
+  stale KL, front800 - front30: +0.1810 [+0.0497, +0.3201]
+  stale KL, mid800 - mid30: +0.0430 [+0.0098, +0.0880]
+  stale KL, front30 - mid30: +0.1026 [+0.0419, +0.1795]
+  stale KL, front200 - mid200: +0.1231 [+0.0484, +0.2064]
+  stale KL, front800 - mid800: +0.2406 [+0.1171, +0.3820]
+[main] answers with non-finite logits at any step (fp16 overflow): 0

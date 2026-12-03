@@ -260,6 +260,12 @@ the unit family and there in one direction (euros → dollars: 40/48 stale, 24/4
 stale_blend15; dollars → euros 50/50 and 46/50), and leaves 158/189. stale recomputes
 1.6 % of the context, stale_blend15 16.4 %.
 
+The coref family (an early passage names a person, the edit replaces the name) gave the old
+name in 0 of 43 valid pairs, but full and old were right only about half the time (52/100
+and 50/100), so no conclusion is drawn from it; I1 below redoes that case with a one-hop
+design. 30 of the 300 F1 items had been used in a short 3B validity pilot; without them
+the pooled count is 163/171.
+
 F2, size × position of an unrelated edit (n=45 per condition), stale against full:
 
 | condition | block tokens | F1 − full [95 % CI] | same text | KL |
@@ -319,3 +325,49 @@ A's items, both datasets pooled, n=308:
   (n=150), 2WikiMQA −0.021 [−0.083, +0.042] (n=158).
 * Few-shot (TREC, pooled over 16 and 32 demos): primed_b − shared +0.056 [−0.014, +0.133]
   (primary, not supported); primed_a300 − shared +0.069 [+0.014, +0.131] (secondary).
+
+### I — controls of the boundary (2026-12-03, 102.2 min)
+
+Printed analysis: `results/new-methods-2026-12-03/summary-i.txt`. 0 answers with
+non-finite logits.
+
+I1, mechanism of the stale answer, on 300 fresh items (disjoint from F1 and its pilot,
+order of the two candidate facts counterbalanced). `stale_target` recomputes only the
+sentences that hold the disputed facts; `stale_target_other` recomputes the same number
+of tokens elsewhere. OLD answer among valid pairs:
+
+| family | valid | stale | stale_blend15 | stale_target | stale_target_other | target sentences / reused tokens |
+|---|---|---|---|---|---|---|
+| alias (a note defines a code name) | 97 | 97/97 | 95/97 | 91/97 | 97/97 | 2.6 % |
+| unit (a note says which currency counts) | 64 | 60/64 | 48/64 | 1/64 | 60/64 | 1.9 % |
+| removed (the edit replaces a name; the old one leaves the text) | 98 | 0/98 | 0/98 | 0/98 | 0/98 | 1.2 % |
+
+* PRIMARY, stale_target against stale_target_other: unit removes 59 old answers and
+  introduces 0 (exact McNemar p < 0.0001); alias 6 / 0 (p 0.031). In the unit family the old
+  choice lives in the K/V of the sentences with the two amounts; in the alias family the
+  targeted repair leaves 91/97 (the memo that uses the code name was not a target).
+* Total recomputed, block included: stale 1.5 %, stale_target 3.5–4.0 %, stale_blend15 16 %.
+* Construction controls: the note alone never yields a number in alias and unit (0/200);
+  the passages alone pick about at random in unit (54 new / 46 old).
+* In `removed`, stale answers the new name in 98/98.
+
+I2, size × position of an unrelated edit with the text type held constant (prose blocks),
+primary subset, n=84 per condition, stale against full:
+
+| condition | F1 − full [95 % CI] | same text | same text, entire old prompt | KL | context build: full / stale / exact prefix (s) |
+|---|---|---|---|---|---|
+| front30 | −0.003 [−0.053, +0.046] | 0.857 | 0.845 | 0.123 | 3.17 / 0.05 / 3.16 |
+| front200 | −0.013 [−0.063, +0.038] | 0.810 | 0.798 | 0.193 | 3.30 / 0.09 / 3.29 |
+| front800 | −0.044 [−0.093, −0.001] | 0.786 | 0.786 | 0.309 | 3.78 / 0.30 / 3.82 |
+| mid30 | −0.012 [−0.036, +0.000] | 0.976 | 0.952 | 0.016 | 3.51 / 0.07 / 1.94 |
+| mid200 | −0.013 [−0.063, +0.036] | 0.893 | 0.857 | 0.045 | 3.65 / 0.13 / 1.93 |
+| mid800 | +0.021 [−0.000, +0.049] | 0.869 | 0.833 | 0.068 | 4.19 / 0.44 / 2.34 |
+
+* No interval fits inside the ±0.03 margin (half-widths of about 0.05): the test lacks the
+  power to call any cell equivalent; it does not show a failure either, except that
+  front800's interval excludes 0.
+* Controls: `prefix_only` (today's exact reuse) reproduces full (KL ≤ 0.0001);
+  `split_same` (same computation split at the block) gives the same text in 96–100 %, the
+  numerical floor of splitting the fp16 prefill.
+* Times are medians of 3 warm repeats on 5 questions per condition, research code on a T4:
+  not a serving number.
