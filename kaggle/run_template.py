@@ -9,6 +9,8 @@ Experiments: env KV_EXPS, comma separated, from A,B1,B2 (first run, 2026-12-01),
 C,D,E (stale-context, layer-split, pairwise-additive) and F,G (the boundary of stale
 reuse; two measurement probes) and H (primed chunk caches). Default: C,D,E. For the new
 ones: KV_EXPS=F,G,H. Sizes of H: env KV_N_H, KV_N_H_FULL (per LongBench dataset), KV_N_H_B2.
+I (controls for the boundary of stale reuse): KV_EXPS=I. Sizes: KV_N_I1 (per family),
+KV_I1_MAX_PAR, KV_N_I2 (per LongBench dataset), KV_N_I2_TIME, KV_I2_REPEATS.
 Sizes of F/G: env KV_N_F1 (per family), KV_F1_FAMILIES, KV_F1_MAX_PAR, KV_N_F2, KV_N_F3 (per LongBench
 dataset), KV_N_G, KV_N_G_CAL, KV_G_KS, KV_G_RANKS, KV_G_CAL_TOK. F is sharded over both
 GPUs (F1, then F2, then F3); so is G1; G2 (calibration + 48 units) runs on worker 0 only.
@@ -106,6 +108,12 @@ NEW_SIZES = {
     "--n-h": ("KV_N_H", "150", "2"),
     "--n-h-full": ("KV_N_H_FULL", "30", "1"),
     "--n-h-b2": ("KV_N_H_B2", "60", "5"),
+    # I: I1 per family (3 families); I2 questions per LongBench dataset (x 6 conditions), timed ones, repeats
+    "--n-i1": ("KV_N_I1", "100", "4"),
+    "--i1-max-par": ("KV_I1_MAX_PAR", "10", "10"),
+    "--n-i2": ("KV_N_I2", "50", "1"),
+    "--n-i2-time": ("KV_N_I2_TIME", "3", "1"),
+    "--i2-repeats": ("KV_I2_REPEATS", "3", "3"),
 }
 
 

@@ -1206,6 +1206,9 @@ def analyze(dirs):
     if rows.get("H"):                    # pre-registration and code in analyze_h
         from .analyze_h import analyze_h
         res["H"] = analyze_h(rows["H"])
+    if rows.get("I"):                    # pre-registration and code in analyze_i
+        from .analyze_i import analyze_i
+        res["I"] = analyze_i(rows["I"])
     return res
 
 
@@ -1467,6 +1470,9 @@ def report(res):
     if res.get("H"):
         from .analyze_h import report_h
         report_h(res)
+    if res.get("I"):
+        from .analyze_i import report_i
+        report_i(res)
 
 
 def _a_rows(ds, d, title="A"):

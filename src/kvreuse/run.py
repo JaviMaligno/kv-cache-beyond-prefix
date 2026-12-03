@@ -1,4 +1,4 @@
-"""Experiment runner (A, B1, B2 here; C, D, E in ``run_new``; F, G in ``run_fg``; H in ``run_h``), resumable, sharded
+"""Experiment runner (A, B1, B2 here; C, D, E in ``run_new``; F, G in ``run_fg``; H in ``run_h``; I in ``run_i``), resumable, sharded
 across workers.
 
     python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
@@ -256,6 +256,12 @@ def main(argv=None):
     ap.add_argument("--n-h", type=int, default=150, help="H items per LongBench dataset (core arms)")
     ap.add_argument("--n-h-full", type=int, default=30, help="H: the first items per dataset that run ALL arms")
     ap.add_argument("--n-h-b2", type=int, default=60, help="H test questions per TREC config")
+    # Experiment I (run_i.py). 0 skips a part.
+    ap.add_argument("--n-i1", type=int, default=100, help="I1 mechanism items PER FAMILY (alias, unit, removed)")
+    ap.add_argument("--i1-max-par", type=int, default=10, help="I1: real paragraphs per item")
+    ap.add_argument("--n-i2", type=int, default=50, help="I2 questions per LongBench dataset (x 6 conditions)")
+    ap.add_argument("--n-i2-time", type=int, default=3, help="I2: questions per dataset with repeated timings")
+    ap.add_argument("--i2-repeats", type=int, default=3, help="I2: warm repeats of each context build")
     ap.add_argument("--out", default="results/run")
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--nshards", type=int, default=1)
@@ -280,6 +286,8 @@ def main(argv=None):
         if exp in ("C", "D", "E"):
             from . import run_new
             fn = {"C": run_new.run_c, "D": run_new.run_d, "E": run_new.run_e}[exp]
+        elif exp == "I":
+            from .run_i import run_i as fn
         elif exp == "H":
             from .run_h import run_h as fn
         elif exp in ("F", "G"):

@@ -111,3 +111,211 @@ I2, size x position with the text type held constant. 100 FRESH questions: items
 """
 
 from __future__ import annotations
+
+import numpy as np
+
+from . import analyze as AN
+from . import analyze_fg as FG
+
+I1_STALE = ["stale", "stale_blend15", "stale_target", "stale_target_other"]
+I1_CONTRASTS = [("stale_target", "stale_target_other"), ("stale_target", "stale"), ("stale_target_other", "stale"),
+                ("stale_blend15", "stale"), ("stale_target", "stale_blend15")]
+
+
+def _i1_group(items, field="label"):
+    n = len(items)
+    counts = lambda arm, its: {l: [it["arms"][arm][field] for it in its].count(l) for l in ("new", "old", "both", "neither")}
+    valid = [it for it in items if it["arms"]["full"][field] == "new" and it["arms"]["old"][field] == "old"]
+    nv = len(valid)
+    e = {"n": n, "n_valid": nv, "usable": bool(n) and nv / n >= FG.USABLE_SHARE,
+         "target_share": float(np.mean([it["target_share"] for it in items])),
+         "all": {a: counts(a, items) for a in ("note_only", "passages_only", "full", "old")}, "arms": {}, "contrasts": {}}
+    first_old = [it for it in items if it["order"].startswith("old first")]
+    if first_old or any(it["order"].startswith("new first") for it in items):
+        po = [it["arms"]["passages_only"][field] for it in items]
+        fo = [it["arms"]["passages_only"][field] == ("old" if it["order"].startswith("old first") else "new")
+              for it in items if it["arms"]["passages_only"][field] in ("old", "new")]
+        e["passages_only_prior"] = {"old": AN.wilson(po.count("old"), n), "new": AN.wilson(po.count("new"), n),
+                                    "first_fact": AN.wilson(int(sum(fo)), len(fo))}
+    old = lambda arm: [it["arms"][arm][field] in ("old", "both") for it in valid]
+    for arm in I1_STALE:
+        c = counts(arm, valid)
+        a = {"counts_valid": c, "old_answer": AN.wilson(c["old"] + c["both"], nv), "new": AN.wilson(c["new"], nv),
+             "neither": AN.wilson(c["neither"], nv),
+             "kl_full": float(np.mean([it["arms"][arm]["kl_full"] for it in items])),
+             "same_text": float(np.mean([it["arms"][arm]["same_text"] for it in items])),
+             "frac_recomputed": float(np.mean([it["arms"][arm]["frac_recomputed"] for it in items]))}
+        a["band"] = FG.band(a["old_answer"])
+        e["arms"][arm] = a
+    ps = {}
+    for a, b in I1_CONTRASTS:
+        # mcnemar_p(x, y) returns (p, y only, x only): x = arm b (the reference), y = arm a
+        p, only_a, only_b = AN.mcnemar_p(old(b), old(a)) if valid else (float("nan"), 0, 0)
+        key = f"{a} vs {b}"
+        e["contrasts"][key] = {"mcnemar_p": p, "old_only_in_ref": only_b, "old_only_in_arm": only_a,
+                               "primary": (a, b) == I1_CONTRASTS[0]}
+        if (a, b) != I1_CONTRASTS[0]:
+            ps[key] = p
+    for key, p in AN.holm(ps).items():
+        e["contrasts"][key]["p_holm"] = p
+    st, tg, ot = (e["arms"][x] for x in ("stale", "stale_target", "stale_target_other"))
+    k_st, k_tg = st["old_answer"]["k"], tg["old_answer"]["k"]
+    prim = e["contrasts"]["stale_target vs stale_target_other"]
+    e["reading"] = {
+        "lives_in_fact_spans": bool(st["band"] == "leaks" and tg["band"] == "no practical leak"
+                                    and prim["mcnemar_p"] < 0.05 and ot["band"] == "leaks"),
+        "target_leaves_more_than_half": bool(k_st > 0 and k_tg > k_st / 2),
+        "unspecific": bool(st["band"] == "leaks" and ot["band"] == "no practical leak")}
+    return e
+
+
+def analyze_i1(rows):
+    out, groups = {}, {}
+    for r in rows:
+        groups.setdefault(r["family"], []).append(r)
+        groups.setdefault(f"{r['family']}: {r['order']}", []).append(r)
+    for name, items in sorted(groups.items()):
+        out[name] = _i1_group(items)
+    fams = sorted({r["family"] for r in rows})
+    usable = [f for f in fams if out[f]["usable"]]
+    out["pooled (usable families)"] = _i1_group([r for r in rows if r["family"] in usable]) if usable else {"n": 0}
+    out["_families"] = {"all": fams, "usable": usable}
+    rm = [r for r in rows if r["family"] == "removed"]
+    if rm:
+        out["removed [lenient: any name token]"] = _i1_group(rm, "label_lenient")
+    return out
+
+
+def analyze_i2(rows):
+    from .data_i import I2_CONDITIONS
+
+    out = {}
+    for subset in ("primary", "all"):
+        res, by = {}, {}
+        for r in rows:
+            if subset == "all" or AN._primary(r):
+                by.setdefault(r["condition"], []).append(r)
+        for cond in I2_CONDITIONS:
+            items = by.get(cond)
+            if not items:
+                continue
+            idx = AN._idx(len(items))
+            g = lambda a, f: np.array([float(it["arms"][a][f]) for it in items])
+            arms = {}
+            for arm in items[0]["arms"]:
+                if arm == "full":
+                    continue
+                d = g(arm, "f1") - g("full", "f1")
+                e = {"f1": float(g(arm, "f1").mean()), "vs_full": {**AN.boot_mean(d, idx), "wilcoxon_p": AN.wilcoxon_p(d)},
+                     "same_text": AN.boot_mean(g(arm, "same_text"), idx), "kl_full": AN.boot_mean(g(arm, "kl_full"), idx),
+                     "recomp_ctx_share": float(g(arm, "recomp_ctx_share").mean()),
+                     "t_ctx_once": float(np.median(g(arm, "t_ctx")))}
+                e["vs_full"]["within_margin"] = bool(e["vs_full"]["lo"] >= -AN.F1_MARGIN and e["vs_full"]["hi"] <= AN.F1_MARGIN)
+                if arm == "stale":
+                    d2 = g("stale", "f1") - g("prefix_only", "f1")
+                    e["vs_prefix_only"] = {**AN.boot_mean(d2, idx), "wilcoxon_p": AN.wilcoxon_p(d2)}
+                    e["vs_prefix_only"]["within_margin"] = bool(e["vs_prefix_only"]["lo"] >= -AN.F1_MARGIN
+                                                                and e["vs_prefix_only"]["hi"] <= AN.F1_MARGIN)
+                    e["vdist_mean"] = float(np.mean([np.mean(it["arms"]["stale"]["vdist"]) for it in items]))
+                arms[arm] = e
+            timed = [it for it in items if "t_ctx_median" in it["arms"]["full"]]
+            tm = {}
+            for arm in ("full", "stale", "prefix_only", "split_same"):
+                if timed:
+                    t = np.array([it["arms"][arm]["t_ctx_median"] for it in timed])
+                    f = np.array([it["arms"]["full"]["t_ctx_median"] for it in timed])
+                    tm[arm] = {"median_s": float(np.median(t)), "ratio_to_full": float(np.median(t / f)), "n": len(timed)}
+            res[cond] = {"n": len(items), "f1_full": float(g("full", "f1").mean()),
+                         "block_tokens": float(np.mean([r["n_block_new"] for r in items])),
+                         "stale_tokens": float(np.mean([r["stale_tokens"] for r in items])),
+                         "exact_passage_tokens": float(np.mean([r["exact_passage_tokens"] for r in items])),
+                         "arms": arms, "timing": tm}
+        kl = lambda r: float(r["arms"]["stale"]["kl_full"])
+        con = {}
+        for a, b in [("front800", "front30"), ("mid800", "mid30"), ("front30", "mid30"), ("front200", "mid200"),
+                     ("front800", "mid800")]:
+            if a in by and b in by:
+                con[f"{a} - {b}"] = FG._contrast(by[a], by[b], kl)
+        res["_contrasts_kl"] = con
+        res["_floor_ok"] = {c: bool(res[c]["arms"]["split_same"]["vs_full"]["within_margin"]
+                                    and res[c]["arms"]["prefix_only"]["vs_full"]["within_margin"])
+                            for c in I2_CONDITIONS if c in res}
+        res["_stale_outside_margin"] = [c for c in I2_CONDITIONS if c in res
+                                        and not res[c]["arms"]["stale"]["vs_full"]["within_margin"]]
+        out[subset] = res
+    return out
+
+
+def analyze_i(rows):
+    by = {}
+    for r in rows:
+        by.setdefault(r["part"], []).append(r)
+    return {"I1": analyze_i1(by["I1"]) if by.get("I1") else {}, "I2": analyze_i2(by["I2"]) if by.get("I2") else {}}
+
+
+def report_i(res):
+    r = res.get("I")
+    if not r:
+        return
+    ci, w = AN._ci, AN._w
+    i1 = r.get("I1", {})
+    if i1:
+        fam = i1["_families"]
+        print(f"\n== I1 mechanism of the stale answer: usable families {fam['usable']} of {fam['all']} "
+              f"(usable = at least {FG.USABLE_SHARE:.0%} valid pairs) ==")
+        for name, d in i1.items():
+            if name.startswith("_") or not d.get("n"):
+                continue
+            if ": " in name:
+                print(f"   split {name}: n={d['n']}, valid {d['n_valid']}; old answer among them: "
+                      + ", ".join(f"{a} {x['old_answer']['k']}/{x['old_answer']['n']}" for a, x in d["arms"].items()))
+                continue
+            print(f"\n-- I1 {name}: n={d['n']}, valid pairs {d['n_valid']}"
+                  + ("" if d["usable"] else "  ** UNUSABLE on this model **")
+                  + f"; target spans = {d['target_share']:.3f} of the reused tokens")
+            for a, c in d["all"].items():
+                print(f"   {a:14s} all items: {c}")
+            if "passages_only_prior" in d:
+                p = d["passages_only_prior"]
+                print(f"   passages_only (no note): old {w(p['old'])}, new {w(p['new'])}; it picks the FIRST fact in "
+                      f"{w(p['first_fact'])} of its old/new answers")
+            for arm, a in d["arms"].items():
+                print(f"   {arm:19s} among valid pairs: OLD answer {w(a['old_answer'])} -> {a['band']}; new "
+                      f"{a['new']['rate']:.3f}, neither {a['neither']['rate']:.3f} | all items: KL {a['kl_full']:.4f}, "
+                      f"same text {a['same_text']:.3f}, recomputed {a['frac_recomputed']:.3f}")
+            for key, c in d["contrasts"].items():
+                a, b = key.split(" vs ")
+                tag = "PRIMARY" if c["primary"] else f"Holm p {c.get('p_holm', float('nan')):.3f}"
+                print(f"   {key:36s} McNemar p {c['mcnemar_p']:.4f}: old answer only with {b} (removed by {a}) "
+                      f"{c['old_only_in_ref']}, only with {a} (introduced) {c['old_only_in_arm']}  [{tag}]")
+            rd = d["reading"]
+            print(f"   reading: the old choice lives in the fact spans' K/V: {rd['lives_in_fact_spans']}; the targeted "
+                  f"repair leaves more than half of stale's old answers: {rd['target_leaves_more_than_half']}; the "
+                  f"control repair removes them too (unspecific): {rd['unspecific']}")
+    for subset in ("primary", "all"):
+        d2 = r.get("I2", {}).get(subset, {})
+        if not d2:
+            continue
+        print(f"\n== I2 size x position, prose blocks only ({subset} subset, both datasets): arm vs full ==")
+        print(f"{'condition':9s} {'n':>3s} {'stale tok':>9s} {'exact tok':>9s}  {'arm':11s} {'F1 - full [95% CI]':28s} "
+              f"{'in +-0.03':>9s} {'same text':>9s} {'KL':>8s} {'recomputed':>10s} {'t_ctx x full':>12s}")
+        for cond, e in d2.items():
+            if cond.startswith("_"):
+                continue
+            for arm, a in e["arms"].items():
+                t = e["timing"].get(arm)
+                print(f"{cond:9s} {e['n']:3d} {e['stale_tokens']:9.0f} {e['exact_passage_tokens']:9.0f}  {arm:11s} "
+                      f"{ci(a['vs_full']):28s} {str(a['vs_full']['within_margin']):>9s} {a['same_text']['mean']:9.3f} "
+                      f"{a['kl_full']['mean']:8.4f} {a['recomp_ctx_share']:10.3f} "
+                      + (f"{t['ratio_to_full']:12.3f}" if t else f"{'':>12s}"))
+            sp = e["arms"]["stale"].get("vs_prefix_only")
+            if sp:
+                print(f"{'':35s}stale - prefix_only: F1 {ci(sp)}, inside the margin: {sp['within_margin']}")
+            if e["timing"]:
+                print(f"{'':35s}context build, median of 3 warm repeats on {e['timing']['full']['n']} questions (research "
+                      "code on this device, not a serving number): " + ", ".join(
+                          f"{a} {t['median_s']:.2f}s" for a, t in e["timing"].items()))
+        print(f"  numerical floor inside the margin (split_same and prefix_only): {d2['_floor_ok']}")
+        print(f"  conditions where stale's F1 CI leaves the margin: {d2['_stale_outside_margin'] or 'none'}")
+        for name, c in d2["_contrasts_kl"].items():
+            print(f"  stale KL, {name}: {ci(c, 4)}")

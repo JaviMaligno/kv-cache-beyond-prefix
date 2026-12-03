@@ -89,7 +89,8 @@ def test_m1_stale_target(mw, setup):
     for l in range(mw.n_layers):
         assert torch.equal(st.cache.k[l][:, :, rest], plain.cache.k[l][:, :, rest])
         assert torch.equal(st.cache.v[l][:, :, rest], plain.cache.v[l][:, :, rest])
-    moved = max((st.cache.v[l][:, :, inside] - plain.cache.v[l][:, :, inside]).abs().max().item()
+    ins = inside.nonzero().flatten()
+    moved = max((st.cache.v[l][:, :, ins] - plain.cache.v[l][:, :, ins]).abs().max().item()
                 for l in range(2, mw.n_layers))
     print(f"\n[M1] spans = everything: max|dlogit| vs full {d:.2e}; 13 target tokens moved by {moved:.3f}, all "
           f"others identical to stale; flops {st.flops_frac:.3f}")
