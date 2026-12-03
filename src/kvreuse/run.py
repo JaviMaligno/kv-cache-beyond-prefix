@@ -1,4 +1,4 @@
-"""Experiment runner (A, B1, B2 here; C, D, E in ``run_new``; F, G in ``run_fg``), resumable, sharded
+"""Experiment runner (A, B1, B2 here; C, D, E in ``run_new``; F, G in ``run_fg``; H in ``run_h``), resumable, sharded
 across workers.
 
     python -m kvreuse.run --exp A,B1,B2 --model Qwen/Qwen2.5-0.5B-Instruct --device cpu \
@@ -252,6 +252,10 @@ def main(argv=None):
     ap.add_argument("--g-ks", default="8,32", help="G1: top-k values ('' skips G1)")
     ap.add_argument("--g-ranks", default="64,128", help="G2: reconstruction ranks ('' skips G2)")
     ap.add_argument("--g-cal-tok", type=int, default=40, help="G2: sampled tokens per calibration prompt and edit kind")
+    # Experiment H (run_h.py). 0 skips a part.
+    ap.add_argument("--n-h", type=int, default=150, help="H items per LongBench dataset (core arms)")
+    ap.add_argument("--n-h-full", type=int, default=30, help="H: the first items per dataset that run ALL arms")
+    ap.add_argument("--n-h-b2", type=int, default=60, help="H test questions per TREC config")
     ap.add_argument("--out", default="results/run")
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--nshards", type=int, default=1)
@@ -276,6 +280,8 @@ def main(argv=None):
         if exp in ("C", "D", "E"):
             from . import run_new
             fn = {"C": run_new.run_c, "D": run_new.run_d, "E": run_new.run_e}[exp]
+        elif exp == "H":
+            from .run_h import run_h as fn
         elif exp in ("F", "G"):
             from . import run_fg
             fn = {"F": run_fg.run_f, "G": run_fg.run_g}[exp]

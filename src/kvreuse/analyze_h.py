@@ -74,3 +74,144 @@ B2 (TREC few-shot, k = 16 and 32, three orderings, B2's first test questions): a
 """
 
 from __future__ import annotations
+
+import numpy as np
+
+from . import analyze as AN
+
+QA_PRIMARY = ("primed_a", "rerot")
+QA_SECONDARY = [("primed_a", "shared"), ("primed_b", "shared"), ("primed_c", "shared"), ("primed_c", "primed_a"),
+                ("primed_a30", "primed_a"), ("primed_a300", "primed_a"), ("primed_a_blend15", "shared_blend15"),
+                ("primed_a_blend15", "blend15")]
+B2_PRIMARY = ("primed_b", "shared")
+B2_SECONDARY = [("primed_a", "shared"), ("primed_a30", "shared"), ("primed_a300", "shared"), ("primed_c", "shared"),
+                ("primed_a_blend15", "shared_blend15"), ("primed_c", "primed_b")]
+
+
+def _has(items, *arms):
+    return [it for it in items if all(a in it["arms"] for a in arms)]
+
+
+def _qa_group(items):
+    """Per arm (on the items that ran it) and the pre-registered contrasts."""
+    L = len(items[0]["arms"]["rerot"]["vdist"])
+    up = list(range(round(2 * L / 3), L))
+    out = {"n": len(items), "arms": {}, "contrasts": {}}
+    arms = sorted({a for it in items for a in it["arms"]}, key=lambda a: (a not in ("full", "rerot", "shared"), a))
+    for arm in arms:
+        its = _has(items, arm)
+        idx = AN._idx(len(its))
+        g = lambda a, f: np.array([float(it["arms"][a][f]) for it in its])
+        e = {"n": len(its), "f1": float(g(arm, "f1").mean()), "em": float(g(arm, "em").mean()),
+             "flops_frac": float(g(arm, "flops_frac").mean())}
+        if arm != "full":
+            for ref in ("full", "rerot", "shared"):
+                if ref != arm:
+                    d = g(arm, "f1") - g(ref, "f1")
+                    e[f"vs_{ref}"] = {**AN.boot_mean(d, idx), "wilcoxon_p": AN.wilcoxon_p(d)}
+            e["kl_full"] = AN.boot_mean(g(arm, "kl_full"), idx)
+            e["same_text"] = AN.boot_mean(g(arm, "same_text"), idx)
+            e["tf_lp_minus_full"] = AN.boot_mean(g(arm, "tf_lp_full") - g("full", "tf_lp_full"), idx)
+            for x in ("kdist", "vdist"):
+                by = np.mean([it["arms"][arm][x] for it in its], 0)
+                e[f"{x}_by_layer"] = by.tolist()
+                e[f"{x}_mean"], e[f"{x}_upper"] = float(by.mean()), float(by[up].mean())
+        out["arms"][arm] = e
+    ps = {}
+    for a, ref in [QA_PRIMARY] + QA_SECONDARY:
+        its = _has(items, a, ref)
+        if not its:
+            continue
+        idx = AN._idx(len(its))
+        g = lambda arm, f: np.array([float(np.mean(it["arms"][arm][f])) for it in its])
+        d = g(a, "f1") - g(ref, "f1")
+        key = f"{a} - {ref}"
+        c = {"n": len(its), "primary": (a, ref) == QA_PRIMARY, "f1": {**AN.boot_mean(d, idx), "wilcoxon_p": AN.wilcoxon_p(d)},
+             "kl": AN.boot_mean(g(a, "kl_full") - g(ref, "kl_full"), idx),
+             "vdist": AN.boot_mean(g(a, "vdist") - g(ref, "vdist"), idx)}
+        if c["primary"]:
+            c["supported"] = bool(c["f1"]["lo"] > 0)
+        else:
+            ps[key] = c["f1"]["wilcoxon_p"]
+        out["contrasts"][key] = c
+    for key, p in AN.holm(ps).items():
+        out["contrasts"][key]["f1"]["p_holm"] = p
+    return out
+
+
+def _b2_diff(rows, arm, ref, k=None):
+    """accuracy(arm) - accuracy(ref): per test question, the mean over the configs
+    (k, ordering) that have both; cluster bootstrap over questions."""
+    by = {(r["k"], r["seed"], r["arm"]): r for r in rows}
+    acc = {}
+    for (kk, s, a), r in by.items():
+        if a != arm or (k is not None and kk != k) or (kk, s, ref) not in by:
+            continue
+        base = {it["i"]: float(it["correct"]) for it in by[(kk, s, ref)]["items"]}
+        for it in r["items"]:
+            if it["i"] in base:
+                acc.setdefault(it["i"], []).append(float(it["correct"]) - base[it["i"]])
+    d = [float(np.mean(v)) for _, v in sorted(acc.items())]
+    return AN.boot_mean(d) if d else None
+
+
+def analyze_h(rows):
+    qa = [r for r in rows if r["part"] in ("A", "A_core")]
+    b2 = [r for r in rows if r["part"] == "B2"]
+    out = {"A": {}, "B2": {}}
+    for subset in ("primary", "all"):
+        items = [r for r in qa if subset == "all" or AN._primary(r)]
+        if not items:
+            continue
+        res = {"pooled": _qa_group(items)}
+        for ds in sorted({r["dataset"] for r in items}):
+            res[ds] = _qa_group([r for r in items if r["dataset"] == ds])
+        out["A"][subset] = res
+    if b2:
+        ks = sorted({r["k"] for r in b2})
+        con, ps = {}, {}
+        for a, ref in [B2_PRIMARY] + B2_SECONDARY:
+            e = {"primary": (a, ref) == B2_PRIMARY, "pooled": _b2_diff(b2, a, ref),
+                 **{f"k{k}": _b2_diff(b2, a, ref, k) for k in ks}}
+            if e["pooled"] is None:
+                continue
+            if e["primary"]:
+                e["supported"] = bool(e["pooled"]["lo"] > 0)
+            con[f"{a} - {ref}"] = e
+        out["B2"] = {"table": AN.analyze_b2(b2), "vs_shared": AN.b2_vs(b2, "shared"), "vs_rerot": AN.b2_vs(b2, "rerot"),
+                     "contrasts": con, "flops": AN._b2_extra(b2, "flops_frac"),
+                     "vdist": {f"k{r['k']}_{r['arm']}": float(np.mean(r["vdist"])) for r in b2 if r["seed"] == min(
+                         x["seed"] for x in b2)}}
+    return out
+
+
+def report_h(res):
+    h = res.get("H")
+    if not h:
+        return
+    ci = AN._ci
+    for name, d in h.get("A", {}).get("primary", {}).items():
+        print(f"\n== H primed caches, A's items, {name} (primary subset, n={d['n']}) ==")
+        print(f"{'arm':17s} {'n':>4s} {'F1':>6s} {'flops':>6s}  {'F1 - full':26s} {'F1 - rerot':26s} {'F1 - shared':26s} "
+              f"{'KL':>7s} {'same':>5s} {'V dist':>7s} {'upper':>7s}")
+        for arm, e in d["arms"].items():
+            if arm == "full":
+                print(f"{arm:17s} {e['n']:4d} {e['f1']:6.3f} {1.0:6.3f}")
+                continue
+            print(f"{arm:17s} {e['n']:4d} {e['f1']:6.3f} {e['flops_frac']:6.3f}  {ci(e.get('vs_full')):26s} "
+                  f"{ci(e.get('vs_rerot')):26s} {ci(e.get('vs_shared')):26s} {e['kl_full']['mean']:7.4f} "
+                  f"{e['same_text']['mean']:5.2f} {e['vdist_mean']:7.4f} {e['vdist_upper']:7.4f}")
+        for key, c in d["contrasts"].items():
+            tag = f"PRIMARY -> hypothesis supported: {c['supported']}" if c["primary"] else \
+                f"Holm p {c['f1'].get('p_holm', float('nan')):.3f}"
+            print(f"   {key:36s} n={c['n']:3d}  F1 {ci(c['f1'])}  KL {ci(c['kl'], 4)}  V dist {ci(c['vdist'], 4)}  [{tag}]")
+    b2 = h.get("B2")
+    if b2:
+        print("\n== H primed caches, B2 (TREC few-shot), pooled over orderings: accuracy | arm - shared | V dist ==")
+        for key, e in b2["table"]["pooled"].items():
+            print(f"   {key:24s} {e['accuracy']:.3f}  {ci(b2['vs_shared'].get(key)) if key in b2['vs_shared'] else '':26s} "
+                  f"{b2['vdist'].get(key, float('nan')):.4f}")
+        for key, c in b2["contrasts"].items():
+            tag = f"PRIMARY -> hypothesis supported: {c['supported']}" if c["primary"] else "secondary"
+            print(f"   {key:36s} pooled over k {ci(c['pooled'])}  " + "  ".join(
+                f"{k} {ci(v)}" for k, v in c.items() if k.startswith("k") and v) + f"  [{tag}]")

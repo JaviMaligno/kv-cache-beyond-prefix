@@ -7,7 +7,8 @@ experiments on its shard of items, and streams their progress lines.
 
 Experiments: env KV_EXPS, comma separated, from A,B1,B2 (first run, 2026-12-01),
 C,D,E (stale-context, layer-split, pairwise-additive) and F,G (the boundary of stale
-reuse; two measurement probes). Default: C,D,E. For the new ones: KV_EXPS=F,G.
+reuse; two measurement probes) and H (primed chunk caches). Default: C,D,E. For the new
+ones: KV_EXPS=F,G,H. Sizes of H: env KV_N_H, KV_N_H_FULL (per LongBench dataset), KV_N_H_B2.
 Sizes of F/G: env KV_N_F1 (per family), KV_F1_FAMILIES, KV_F1_MAX_PAR, KV_N_F2, KV_N_F3 (per LongBench
 dataset), KV_N_G, KV_N_G_CAL, KV_G_KS, KV_G_RANKS, KV_G_CAL_TOK. F is sharded over both
 GPUs (F1, then F2, then F3); so is G1; G2 (calibration + 48 units) runs on worker 0 only.
@@ -95,6 +96,10 @@ NEW_SIZES = {
     "--g-ks": ("KV_G_KS", "8,32", "8,32"),
     "--g-ranks": ("KV_G_RANKS", "64,128", "64,128"),
     "--g-cal-tok": ("KV_G_CAL_TOK", "40", "40"),
+    # H: items per LongBench dataset (core arms), of which the first n-h-full run every arm; TREC questions
+    "--n-h": ("KV_N_H", "150", "2"),
+    "--n-h-full": ("KV_N_H_FULL", "30", "1"),
+    "--n-h-b2": ("KV_N_H_B2", "60", "5"),
 }
 
 

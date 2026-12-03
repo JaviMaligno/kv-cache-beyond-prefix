@@ -1188,6 +1188,9 @@ def analyze(dirs):
             res["F"] = analyze_f(rows["F"])
         if rows.get("G"):
             res["G"] = analyze_g(rows["G"])
+    if rows.get("H"):                    # pre-registration and code in analyze_h
+        from .analyze_h import analyze_h
+        res["H"] = analyze_h(rows["H"])
     return res
 
 
@@ -1446,6 +1449,9 @@ def report(res):
     if res.get("F") or res.get("G"):
         from .analyze_fg import report_fg
         report_fg(res)
+    if res.get("H"):
+        from .analyze_h import report_h
+        report_h(res)
 
 
 def _a_rows(ds, d, title="A"):

@@ -81,7 +81,8 @@ def test_smoke_f_g_and_resume(tmp_path):
         assert len(ol) == (L or len(ol)) and set(ol[0]["recon"]) == {"8", "16"} and "post" in ol[0]["by"]
         for e in ol:
             assert e["oracle"]["16"] <= e["frozen"] * (1 + 1e-5) + 1e-9
-        assert 0 < r["arms"]["recon16"]["flops_frac"] < r["arms"]["frozen"]["flops_frac"] + 1e-3 < 1
+        fl = [r["arms"][a]["flops_frac"] for a in ("frozen", "recon8", "recon16")]   # frozen evaluates no neuron
+        assert 0 < fl[0] < fl[1] < fl[2] < 1 and fl[2] - fl[0] < 0.01
         assert ("dep" in ol[0]["by"]) == (r["kind"] == "entity")
         print(f"[smoke G2] {r['key']}: KL " + ", ".join(f"{a} {v['kl_full']:.2e}" for a, v in r["arms"].items() if a != "full"))
 
@@ -89,7 +90,7 @@ def test_smoke_f_g_and_resume(tmp_path):
     res = analyze([out])
     report(res)
     F, Gr = res["F"], res["G"]
-    assert set(F1_FAMILIES) <= set(F["F1"]) and F["F1"]["alias"]["n"] == 1 and "band" in F["F1"]["rule"]["arms"]["stale"]
+    assert set(F1_FAMILIES) <= set(F["F1"]) and F["F1"]["alias"]["n"] == 1 and "band" in F["F1"]["unit"]["arms"]["stale"]
     assert "vs_stale" in F["F1"]["coref"]["arms"]["stale_sel5"] and "coref [lenient: any name token]" in F["F1"]
     assert set(F2_CONDITIONS) <= set(F["F2"]["all"]) and "front800 - front30" in F["F2"]["all"]["_contrasts"]
     assert F["F3"]["all"]["n"] == 2 and set(F["F3"]["all"]["drift"]["arms"]) == {"stale", "stale_blend5"}
