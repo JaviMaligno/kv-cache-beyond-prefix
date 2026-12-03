@@ -1,0 +1,96 @@
+"""Pre-registered analysis of Experiment J: what it costs in answer quality to let the
+cache choose the order of blocks that have no order of their own. Called from
+``kvreuse.analyze`` when J shards are present.
+
+NOT OUR MECHANISM. Reordering prompt content so that it follows an already cached prefix
+is published: CacheWeaver (arXiv 2606.19667: a client-side trie of served document orders
+and a greedy walk), ContextPilot (arXiv 2511.03475: alignment of context blocks to cached
+prefixes, with an annotation that restores the relevance order) and KaleidoKV (arXiv
+2611.19253: the offline-batch optimum). What this experiment adds is a measurement: the
+per-item quality cost of such orders, on few-shot prompts selected by similarity ("most
+similar last") and on multi-document QA, next to the hit rate each order buys.
+
+STATUS (2026-12-03). Written and committed BEFORE any arm of J ran on any model. The
+tests of the CPU simulation were committed first. Known when this was written:
+  * A CPU simulation of the hit rates (token counts only, no model; 3,000 requests per
+    trace, cache entries expiring 200 requests after their last use): on TREC few-shot
+    with a dense selector, k = 8 of 64, the application's order hits 12.8 % of the
+    reorderable tokens, a content-hash sort 28.3 %, frozen popularity 31.1 % and the
+    best cached path 43.3 %; k = 16 of 256: 4.0 / 10.8 / 11.7 / 20.2 %; MultiHopRAG,
+    BM25 top 10: 5.9 / 11.1 / 16.5 / 21.4 %. With the repo's Jaccard selector the
+    baseline looks far better (it repeats its lists), which is why J uses the dense one.
+  * An external design review's note: on a small replay, a popularity order moved the
+    most relevant demo away from the question in 154 of 160 prompts, and pinning it
+    kept most of the reuse; its proposed rejection threshold is a paired loss
+    convincingly above 2 points.
+  * From the literature as summarised to the author (not re-derived here): published
+    average accuracy changes from reordering are 0 to 3 %; none reports per-item flips
+    or few-shot with the most similar demo last.
+  * Nothing on quality from this repo: no arm of J has run. Experiments A-I measure
+    cache APPROXIMATIONS; J has none.
+
+DESIGN. Every arm is a FULL, EXACT prefill of a valid prompt: no K/V is reused or
+approximated anywhere. Per item the SET of blocks is fixed and only its order changes:
+  app     the application's order: few-shot = k nearest demos, most similar LAST (next to
+          the question); retrieval = BM25 rank, best first; LongBench = dataset order
+  hash    sort by the SHA-1 of the block text (stateless, the same for any request)
+  pop     most popular first, popularity counted on the first 10 % of the trace, frozen
+  best    the longest cached path made of the request's blocks (prefix trie of what was
+          served before, entries expiring after 200 requests), the rest by popularity:
+          the order the simulation's cache actually chose for THAT request
+  pin     ``pop`` with the most relevant block moved next to the question (last)
+  rand1, rand2   two independent random orders: the noise floor
+The orders and their hit rates are computed on CPU by ``scripts/make_j_orders.py`` and
+shipped inside the package (``j_orders_data.py``); each policy runs as its own cache
+world over the whole trace, and the GPU items are the LAST requests of the trace (a warm
+cache). Arms whose order is identical for an item are computed once and copied.
+Settings:
+  fewshot8, fewshot16   TREC coarse, dynamic few-shot, DENSE selector (cosine of
+          Qwen3-Embedding-0.6B question embeddings), k = 8 of a pool of 64 and k = 16 of
+          256; B2's prompt, decoding and strict scorer. 1,500 questions each.
+  mhr     MultiHopRAG, BM25 top 10 of 7,395 passages of 150 words, its questions; LongBench
+          QA prompt, EM / F1 against its answer. 850 questions.
+  hotpot  HotpotQA distractor, the question's own 10 paragraphs, application order =
+          BM25 rank among them. 500 questions (E's graph items). The paragraph sets of
+          different questions do not overlap, so no order buys any hit there: pop and best
+          fall back to their tie-break, the hash order, and are copies of ``hash``. The
+          setting is there for the position analysis, with gold supporting paragraphs.
+  longbench  hotpotqa + 2wikimqa at 6,000 tokens (A's items), 150 per dataset. No
+          relevance order and no trace: app (dataset order), hash, rand1, rand2 only.
+
+ANALYSIS, everything paired against ``app`` on the same item. Outcome: strict accuracy
+(few-shot), F1 and EM (QA; the QA tables use ALL items, and the primary subset of A
+where it is defined, next to it).
+  * arm - app, in points, paired bootstrap 95 % CI (10,000 resamples).
+    MARGIN, fixed now: an arm is ACCEPTABLE iff the lower bound of that CI is above -2
+    points (few-shot: accuracy; QA: F1). Not acceptable is not the same as harmful: an
+    interval that crosses -2 from above is reported as "not shown acceptable at this n".
+  * PRIMARY contrasts, one per setting, uncorrected: best - app on fewshot8, fewshot16
+    and mhr (the settings where an order buys hits); hash - app on hotpot and longbench
+    (where the only thing to measure is order sensitivity). EVERYTHING ELSE IS
+    SECONDARY and is shown with its CI and no correction: with five secondary arms per
+    setting one interval below the margin is not evidence by itself.
+  * Flip rate: share of items whose answer TEXT differs from ``app``'s (few-shot: whose
+    parsed label differs), with a bootstrap CI, next to the FLOOR = the flip rate between
+    rand1 and rand2, and the paired difference flip(arm vs app) - flip(rand1 vs rand2).
+    Reading: the order is "free" iff the primary arm is acceptable AND its flip rate is
+    not above the floor (CI of the difference includes 0 or is below it).
+  * Where the most relevant block lands: outcome difference to app by position bucket of
+    that block in the arm's order (first third / middle / last third of the blocks; in
+    few-shot "last" is where the application puts it, in retrieval "first").
+  * Multi-hop sets (hotpot: the two gold paragraphs; mhr: retrieved passages from an
+    evidence article): outcome difference to app split by whether a supporting block
+    that app had in an outer third sits in the middle third in the arm's order.
+  * COST-BENEFIT table per setting: per arm, the hit rate of that order in the simulation
+    (share of reorderable tokens served from the prefix trie, on the evaluated requests,
+    and on the whole trace next to it), its gain over app, and the quality difference
+    with its CI and verdict. The hit rate is a simulated token share at one cache bound
+    (ttl200), not a latency.
+  * Power, stated: 1,500 paired few-shot items with about 10 % discordant pairs give a CI
+    half-width of about 1.6 points; 850 QA items about 2.2 points of F1; 500 about 3;
+    300 LongBench items about 4. So hotpot and longbench cannot show an arm acceptable
+    unless it is slightly BETTER than app; they are there for the flip rates and the
+    position analysis, and that is how they will be read.
+"""
+
+from __future__ import annotations
